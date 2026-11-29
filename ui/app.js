@@ -207,6 +207,7 @@ function progressText(p) {
   const of = (unit) => p.total ? `${n(p.done)} / ${n(p.total)} ${unit}` : `${n(p.done)} ${unit}`;
   const pct = p?.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : null;
   switch (p?.phase) {
+    case 'triage_extract': return { text: p.total ? `Đang giải nén file nén trong hộp thư đến ${of('file')}` : 'Đang tìm file nén trong hộp thư đến…', pct };
     case 'triage_read': return { text: `Đang đọc hộp thư đến ${of('thư mục')}`, pct };
     case 'triage': return { text: p.total ? `Đang phân loại ${of('sách')}` : 'Đang liệt kê hộp thư đến…', pct };
     case 'triage_clean': return { text: `Đang dọn thư mục rỗng trong hộp thư đến ${of('mục')}`, pct };
@@ -1292,11 +1293,56 @@ async function renderDupes() {
 
 // ------------------------------------------------------------------ nghi trùng (E4-06, E4-07)
 let suspectKeys = null;
+
+/** Badge "Nghi trùng": cộng/trừ tại chỗ (không gọi lại overview sau mỗi lần duyệt – duyệt tay phải nhanh). */
+function bumpSuspects(d) {
+  const st = stats();
+  if (!st) return;
+  st.suspect_groups = Math.max(0, (st.suspect_groups || 0) + d);
+  renderNav();
+}
+
+// Hàng chờ xoá khi duyệt nghi trùng thủ công (luồng nền phía Rust, sự kiện `suspect-queue`).
+const SQ = { pending: 0, running: false, paused: false, refreshing: false, trashed: 0, idle: 0, el: null };
+function queuePill() {
+  SQ.el = h('span', { class: 'sq-pill', style: 'display:flex;gap:8px;align-items:center' });
+  paintQueue();
+  return SQ.el;
+}
+function paintQueue() {
+  const el = SQ.el;
+  if (!el || !el.isConnected) return;
+  if (!SQ.pending && !SQ.running) return el.replaceChildren();
+  const left = `còn ${SQ.pending.toLocaleString('vi-VN')} nhóm`;
+  const done = SQ.trashed ? ` · đã xoá ${SQ.trashed.toLocaleString('vi-VN')} file` : '';
+  let text, btn = null;
+  if (SQ.refreshing) text = `Đã xoá xong${done} – đang cập nhật số liệu…`;
+  else if (SQ.running && SQ.paused) text = `Tạm dừng xoá nền (đang quét / dọn) – ${left}`;
+  else if (SQ.running) {
+    text = `Đang xoá nền: ${left}${done}` + (SQ.idle >= 15 ? ` · không phản hồi ${SQ.idle}s` : '');
+    btn = h('button', { class: 'btn small', title: 'Dừng sau file đang xoá; các nhóm còn lại vẫn được giữ trong hàng chờ', onclick: () => call('cancel_suspect_queue').catch(fail) }, 'Dừng');
+  } else {
+    text = `${left} chờ xoá`;
+    btn = h('button', { class: 'btn small', onclick: () => call('resume_suspect_queue').catch(fail) }, 'Xoá tiếp');
+  }
+  el.replaceChildren(h('span', { class: 'tag ' + (SQ.running ? 'ok' : 'warn') }, text), btn);
+}
+api.listen('suspect-queue', (e) => {
+  const p = e.payload;
+  Object.assign(SQ, { pending: p.pending, running: p.running, paused: p.paused, refreshing: p.refreshing, trashed: p.trashed, idle: 0 });
+  paintQueue();
+  if (!p.running) {
+    if (p.error) fail(p.error);
+    if (p.failures?.length || p.aborted) reportTrash({ ...p, trashed: 0 });
+  }
+});
+api.listen('suspect-queue-health', (e) => { if (!SQ.running) return; SQ.idle = e.payload.idle_secs; paintQueue(); });
+call('suspect_queue_status').then((q) => { Object.assign(SQ, q); paintQueue(); }).catch(() => {});
 /** Ngưỡng tự dọn nghi trùng (Cài đặt) – kẹp như `Config::suspect_auto_threshold` phía Rust. */
-const suspectAuto = () => Math.min(100, Math.max(50, S.ov?.config?.suspect_auto ?? 85));
+const suspectAuto = () => Math.min(100, Math.max(40, S.ov?.config?.suspect_auto ?? 85));
 async function renderSuspects() {
   const AUTO_SUSPECT = suspectAuto();
-  toolbar('Nghi trùng', `cùng tên/ISBN, nội dung khác – nhóm tin cậy ≥${AUTO_SUSPECT}% được tự dọn (giữ bản đề xuất), còn lại cần bạn duyệt`);
+  toolbar('Nghi trùng', `cùng tên/ISBN, nội dung khác – nhóm tin cậy ≥${AUTO_SUSPECT}% được tự dọn (giữ bản đề xuất), còn lại cần bạn duyệt`, queuePill());
   view.replaceChildren(h('div', { class: 'pad muted' }, 'Đang tải…'));
   let groups;
   try { groups = await call('suspect_groups'); } catch (e) { return fail(e); }
@@ -1313,13 +1359,12 @@ async function renderSuspects() {
     const g = groups[i];
     try { await call('decide', { ids: g.members.map((b) => b.id), decision }); } catch (e) { return fail(e); }
     // Không hiện toast: duyệt nhanh nhóm kế tiếp, toast chỉ che nút. Lỗi vẫn báo.
-    groups.splice(i, 1); i = Math.min(i, groups.length - 1); paint(); refreshOverview().catch(fail);
+    groups.splice(i, 1); i = Math.max(0, Math.min(i, groups.length - 1)); paint(); bumpSuspects(-1);
   };
-  // Chọn giữ một bản: xoá ngay các bản còn lại (vào Thùng rác Windows – khôi phục được), không hỏi lại, sang nhóm kế.
-  // Xoá chạy nối tiếp ở nền: giao diện sang nhóm kế ngay, không chờ file vào Thùng rác xong (duyệt nhanh liên tục).
-  // Thành công không hiện toast (toast che nút); chỉ báo khi có file không xoá được. Số liệu sidebar cập nhật khi
-  // hàng chờ xoá chạy hết.
-  let queue = Promise.resolve(), pending = 0;
+  // Chọn giữ một bản: ghi nhóm vào hàng chờ xoá trong DB (tức thì), giao diện sang nhóm kế ngay; luồng nền phía Rust
+  // đưa các bản còn lại vào Thùng rác (khôi phục được) lần lượt, dồn chung một lô, chỉ tính lại số liệu một lần khi
+  // hết hàng chờ – nhanh như tự dọn. Đóng app giữa chừng không mất: lần mở sau xoá tiếp. Nhóm đang chờ xoá không hiện
+  // lại ở màn này. Thành công không hiện toast (toast che nút); chỉ báo khi có file không xoá được.
   // Mục "đã xoá trước đây" (id âm) không còn file: chọn nó = xoá mọi bản đang có trong nhóm; chọn giữ một bản đang có
   // thì ghi "Giữ tất cả" với các mục đã xoá để nhóm không hiện lại.
   const keepOnly = (b) => {
@@ -1327,15 +1372,10 @@ async function renderSuspects() {
     if (!g || !g.members.includes(b)) return;
     const drop = g.members.filter((x) => x.id !== b.id && x.id > 0), ghosts = g.members.filter((x) => x.id < 0);
     groups.splice(i, 1); i = Math.max(0, Math.min(i, groups.length - 1)); paint();
-    pending++;
-    queue = queue.then(async () => {
-      try {
-        const r = drop.length ? await call('trash_books', { ids: drop.map((x) => x.id) }) : { trashed: 0, freed_bytes: 0, failures: [] };
-        if (b.id > 0 && ghosts.length) await call('decide', { ids: [b.id, ...ghosts.map((x) => x.id)], decision: 'keep_both' });
-        if (r.failures.length || r.aborted) reportTrash({ ...r, trashed: 0 });
-      } catch (e) { fail(e); groups.splice(i, 0, g); paint(); }
-      if (--pending === 0) refreshOverview().catch(fail);
-    });
+    bumpSuspects(-1);
+    call('suspect_keep', { entry: { keep_id: b.id, drop_ids: drop.map((x) => x.id), ghost_ids: b.id > 0 ? ghosts.map((x) => x.id) : [] } })
+      .then((n) => { SQ.pending = n; paintQueue(); })
+      .catch((e) => { fail(e); bumpSuspects(1); groups.splice(i, 0, g); paint(); });
   };
   const paint = () => {
     if (!groups.length) {
@@ -2054,7 +2094,7 @@ function renderSettings() {
       'Sách trong thư mục bị chặn vào Thùng rác; sách mới tự phân loại vào đó cũng vào thẳng Thùng rác, thư mục không được tạo lại. Chặn được cả thư mục con bạn tự chia (vd. “Ngôn tình - Đam mỹ › Đam mỹ”). Cũng mở được bằng chuột phải lên thể loại ở thanh bên.'),
     field('Phân loại: ngưỡng tin cậy cao', num('classify_high', 1, 100), 'Chỉ dùng khi đoán thể loại (màn Phân loại, Phân loại Khác): đề xuất từ mức này trở lên được tick sẵn.'),
     field('Phân loại: ngưỡng trung bình', num('classify_medium', 1, 100), 'Đoán thể loại dưới mức này: đưa vào “Cần làm tay”.'),
-    field('Nghi trùng: ngưỡng tự dọn', num('suspect_auto', 50, 100), 'Nhóm nghi trùng tin cậy từ mức này trở lên (%) được tự dọn – giữ bản đề xuất, bản còn lại vào Thùng rác; dưới mức này chờ bạn duyệt. Mặc định 85, thấp nhất 50.'),
+    field('Nghi trùng: ngưỡng tự dọn', num('suspect_auto', 40, 100), 'Nhóm nghi trùng tin cậy từ mức này trở lên (%) được tự dọn – giữ bản đề xuất, bản còn lại vào Thùng rác; dưới mức này chờ bạn duyệt. Mặc định 85, thấp nhất 40.'),
     field('Số luồng băm', num('hash_threads', 1, 16), 'SSD ngoài: 2–4.'),
     field('Giao diện', theme),
     field('Độ chính xác phân loại', h('div', { style: 'display:flex;gap:10px;align-items:center' }, h('button', { class: 'btn', onclick: async () => {
@@ -2067,7 +2107,7 @@ function renderSettings() {
     } }, 'Đo'), evalOut), 'Giấu thư mục của từng cuốn rồi đoán lại (leave-one-out).'),
     h('div', {}, h('button', { class: 'btn primary', onclick: async () => {
       if (c.classify_medium > c.classify_high) return fail('Ngưỡng trung bình phải ≤ ngưỡng cao');
-      if (!(c.suspect_auto >= 50 && c.suspect_auto <= 100)) return fail('Ngưỡng tự dọn nghi trùng phải từ 50 đến 100');
+      if (!(c.suspect_auto >= 40 && c.suspect_auto <= 100)) return fail('Ngưỡng tự dọn nghi trùng phải từ 40 đến 100');
       try { await call('save_config', { config: c }); toast('Đã lưu cài đặt.'); await refreshOverview(); } catch (e) { fail(e); }
     } }, 'Lưu')),
     h('p', { class: 'muted small' }, 'Dữ liệu app: ' + S.ov.home));

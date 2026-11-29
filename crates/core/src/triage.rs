@@ -8,12 +8,16 @@
 //!   tác phẩm khớp rõ tên một thư mục con (hoặc từ đồng nghĩa, xem [`SUB_ALIASES`]) đi tiếp vào đó;
 //! - thư mục đích bị chặn (`blocked_categories`, xem `blocked.rs`) → tác phẩm vào thẳng Thùng rác, thư mục không
 //!   bao giờ được tạo lại;
+//! - trước hết giải nén mọi file nén (.zip/.rar/.7z) rồi xoá hẳn file nén, file nén lỗi cũng xoá; đóng gói lại thư
+//!   mục EPUB bị bung (xem `unpack.rs`);
+//! - truyện tranh (.cbz/.cbr…): nhận ra thể loại thì vào thể loại đó, không thì vào thư mục truyện tranh có sẵn
+//!   (tên chứa "truyện tranh" / "manga" / "comic"), không có thì `Khác`;
 //! - xong thì đưa MỌI file không phải sách (ảnh bìa, .opf, .db, âm thanh, video…) và mọi thư mục con không còn
 //!   sách vào Thùng rác.
 //!
 //! An toàn: có thể tắt bằng `auto_triage`; không chạy khi `read_only`; không ghi đè (trùng tên thêm `(n)`);
-//! bản trùng y hệt (cùng tên, cùng dung lượng) vào Thùng rác; truyện tranh (.cbz/.cbr) để nguyên cho luồng
-//! "bộ truyện"; thư mục còn sách chưa chuyển được hoặc có file nén (.zip/.rar/.7z) thì không bị xoá.
+//! bản trùng y hệt (cùng tên, cùng dung lượng) vào Thùng rác; thư mục còn sách chưa chuyển được hoặc còn file nén
+//! chưa giải nén được (ổ hết chỗ…) thì không bị xoá.
 //! Mọi lần di chuyển được ghi vào nhật ký JSONL (`from`, `to`) để hoàn tác bằng tay nếu cần.
 
 use crate::classify;
@@ -93,8 +97,9 @@ const BOOK_EXT: &[&str] = &[
     "lit", "lrf", "pdb", "chm", "htmlz", "snb", "xps", "oxps", "kfx", "cbz", "cbr", "cb7", "cbt",
 ];
 const COMIC_EXT: &[&str] = &["cbz", "cbr", "cb7", "cbt"];
-const ARCHIVE_EXT: &[&str] = &["zip", "rar", "7z"];
-const JUNK_DIRS: &[&str] = &["caltrash", ".caltrash"];
+const JUNK_DIRS: &[&str] = &["caltrash", ".caltrash", "__macosx"];
+/// Khoá (bỏ dấu) nhận ra thư mục truyện tranh có sẵn, và tác phẩm truyện tranh theo đường dẫn / tên.
+const COMIC_KEYS: &[&str] = &["truyen tranh", "manga", "comic", "comics"];
 const NOISE_TAGS: &[&str] =
     &["scan", "convert", "update", "full", "true pdf", "sách scan", "ai dịch", "khác", "general", "adult", "lang:vi"];
 /// Từ ngắn dễ nhầm: khớp có dấu.
@@ -690,7 +695,7 @@ impl DirListing {
     }
 }
 
-/// Đọc một thư mục hộp thư đến: các tác phẩm trong đó, và thư mục có phải giữ lại (có truyện tranh) không.
+/// Đọc một thư mục hộp thư đến: các tác phẩm trong đó, và thư mục có phải giữ lại không (hiện luôn `false`).
 fn read_inbox_dir(dir: &Path, inbox: &Path) -> (Vec<Unit>, bool) {
     crate::progress::working_on(dir);
     let Ok(rd) = std::fs::read_dir(dir) else { return (Vec::new(), false) };
@@ -712,20 +717,18 @@ fn read_inbox_dir(dir: &Path, inbox: &Path) -> (Vec<Unit>, bool) {
         }
     }
     let mut units = Vec::new();
-    let mut keep = false;
     if groups.is_empty() {
-        return (units, keep);
+        return (units, false);
     }
     let (osubj, otitle, odesc) = opf.as_deref().map(read_opf).unwrap_or_default();
     let single = groups.len() == 1;
     let rel = dir.strip_prefix(inbox).unwrap_or(dir);
     let path_text =
         rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
+    let keep = false;
     for (_, files) in groups {
-        if files.iter().any(|(f, _)| COMIC_EXT.contains(&ext_of(f).as_str())) {
-            keep = true; // truyện tranh: để nguyên cho luồng bộ truyện
-            continue;
-        }
+        // Chỉ toàn .cbz/.cbr…: truyện tranh. Có cả .pdf/.mobi cùng tên (sách scan kèm bản ảnh) thì là sách.
+        let comic = files.iter().all(|(f, _)| COMIC_EXT.contains(&ext_of(f).as_str()));
         let stem = files[0].0.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let title = if single && !otitle.is_empty() { otitle.clone() } else { stem };
         let title = if single { format!("{title} {odesc}") } else { title };
@@ -734,6 +737,7 @@ fn read_inbox_dir(dir: &Path, inbox: &Path) -> (Vec<Unit>, bool) {
             title,
             path: path_text.clone(),
             files,
+            comic,
         });
     }
     (units, keep)
@@ -758,6 +762,12 @@ pub struct TriageReport {
     /// Số tác phẩm theo thư mục bị chặn (`A/B` như trong cấu hình).
     pub blocked: BTreeMap<String, usize>,
     pub failures: Vec<String>,
+    /// File nén đã giải nén rồi xoá hẳn (bộ nhiều phần tính là một).
+    pub extracted_archives: usize,
+    /// File nén lỗi (hỏng, mật khẩu, thiếu phần) đã xoá hẳn: `đường dẫn: lý do`.
+    pub deleted_archives: Vec<String>,
+    /// Thư mục EPUB bị bung đã đóng gói lại thành `.epub`.
+    pub repacked_epubs: usize,
     /// Bị huỷ giữa chừng (các tác phẩm đã chuyển vẫn giữ nguyên).
     pub cancelled: bool,
 }
@@ -798,6 +808,8 @@ struct Unit {
     subjects: String,
     title: String,
     path: String,
+    /// Chỉ gồm file truyện tranh (.cbz/.cbr…).
+    comic: bool,
 }
 
 /// Thư mục thể loại có sẵn hợp với luật (tên giống hệt, hoặc chứa khoá đồng nghĩa), nếu có.
@@ -1053,6 +1065,9 @@ impl TriageReport {
             *self.blocked.entry(k).or_default() += v;
         }
         self.failures.extend(o.failures);
+        self.extracted_archives += o.extracted_archives;
+        self.deleted_archives.extend(o.deleted_archives);
+        self.repacked_epubs += o.repacked_epubs;
         self.cancelled |= o.cancelled;
     }
 }
@@ -1095,6 +1110,24 @@ fn run_root(
     if !inbox.is_dir() {
         return Ok(rep);
     }
+    let cancelled = || opts.cancel.is_some_and(|c| c.load(Ordering::Relaxed));
+    // 0) Giải nén hết file nén một lượt (xoá file nén ngay), rồi mới phân loại tất cả một lần: nhanh hơn xen kẽ,
+    //    vì phân loại phải đọc danh sách thể loại / thư mục đích trên ổ chậm.
+    if !opts.dry_run {
+        let u = crate::unpack::prepare_inbox(
+            &inbox,
+            trasher,
+            &crate::unpack::UnpackOptions { cancel: opts.cancel, progress: opts.progress },
+        );
+        rep.extracted_archives = u.extracted;
+        rep.repacked_epubs = u.repacked;
+        rep.deleted_archives = u.deleted_broken;
+        rep.failures.extend(u.failures);
+        if u.cancelled || cancelled() {
+            rep.cancelled = true;
+            return Ok(rep);
+        }
+    }
     // Thể loại của mọi ổ, đường dẫn tính trên ổ này (có thể chưa có thư mục ở ổ này – tạo khi cần).
     let mut cats: Vec<(String, PathBuf)> = classify::list_categories(cfg)?
         .into_iter()
@@ -1122,7 +1155,6 @@ fn run_root(
             f(Step { phase: "triage", done, total });
         }
     };
-    let cancelled = || opts.cancel.is_some_and(|c| c.load(Ordering::Relaxed));
     report(0, 0);
     // 1) Gom tác phẩm: trong mỗi thư mục, các file sách cùng tên gốc là một tác phẩm.
     let mut units: Vec<Unit> = Vec::new();
@@ -1208,6 +1240,14 @@ fn run_root(
     let mut shelves: HashMap<PathBuf, Shelves> = HashMap::new();
     let mut sub_cache: HashMap<PathBuf, SubDirs> = HashMap::new();
     let mut created: HashSet<PathBuf> = HashSet::new();
+    // Thư mục truyện tranh có sẵn (ở ổ này, hoặc cùng tên ở ổ khác – tạo khi cần).
+    let comic_dir: Option<PathBuf> = cats
+        .iter()
+        .find(|(n, _)| {
+            let k = format!(" {} ", simple_key(n));
+            COMIC_KEYS.iter().any(|c| k.contains(&format!(" {c} ")))
+        })
+        .map(|(_, p)| p.clone());
     for (ci, chunk) in units.chunks(MOVE_CHUNK).enumerate() {
         let start = ci * MOVE_CHUNK;
         if start > 0 {
@@ -1249,6 +1289,14 @@ fn run_root(
             } else {
                 crate::tagmap::triage_target(&mapping, root, &u.subjects)
             };
+            // Truyện tranh: đường dẫn / tên ghi rõ "truyện tranh"/"manga"/"comic", hoặc không nhận ra thể loại nào
+            // → thư mục truyện tranh có sẵn.
+            let mapped = mapped.or_else(|| {
+                let dir = comic_dir.as_ref().filter(|_| u.comic)?;
+                let text = format!(" {} {} ", simple_key(&u.path), simple_key(&u.title));
+                let named = COMIC_KEYS.iter().any(|c| text.contains(&format!(" {c} ")));
+                (named || decisions[start + k].is_none()).then(|| dir.clone())
+            });
             let decision = if mapped.is_some() { None } else { decisions[start + k] };
             let (label, cat_dir) = match (&mapped, decision) {
                 (Some(dir), _) => {
@@ -1446,8 +1494,7 @@ fn run_root(
         if !e.file_type().is_file() {
             continue;
         }
-        let ext = ext_of(e.path());
-        if is_book(e.path()) || ARCHIVE_EXT.contains(&ext.as_str()) {
+        if is_book(e.path()) || crate::unpack::is_archive(e.path()) {
             keepers.insert(e.path().parent().unwrap_or(&inbox).to_path_buf());
         }
     }
@@ -1477,8 +1524,7 @@ fn run_root(
                 targets.push((p, true));
             }
         } else if entry.file_type().is_file() {
-            let ext = ext_of(&p);
-            if is_book(&p) || ARCHIVE_EXT.contains(&ext.as_str()) {
+            if is_book(&p) || crate::unpack::is_archive(&p) {
                 continue;
             }
             targets.push((p, false));
@@ -1588,28 +1634,101 @@ mod tests {
     }
 
     #[test]
-    fn keeps_comics_archives_and_respects_flags() {
+    fn comics_and_archives_leave_inbox_and_respects_flags() {
         let t = tempfile::tempdir().unwrap();
         let root = t.path();
         let mut cfg = Config { library_root: Some(root.to_path_buf()), ..Config::default() };
         let inbox = root.join("Chưa phân loại");
         write(&inbox.join("Bộ/Dragon Ball 1.cbz"), b"c");
         write(&inbox.join("Bộ/phim.mp4"), b"v");
-        write(&inbox.join("zips/Cổ tích.zip"), b"z");
+        write(&inbox.join("zips/Cổ tích.zip"), b"z"); // hỏng → xoá
+        write(&inbox.join("zips/._Cổ tích.zip"), b"mac"); // file thuộc tính macOS → rác
         write(&inbox.join("Sách/Tập thơ.epub"), b"e");
         let fake = Fake(RefCell::new(vec![]));
         // dry-run không đụng gì
         let d = run(&cfg, &fake, &TriageOptions { dry_run: true, ..Default::default() }).unwrap();
-        assert_eq!(d.units, 1);
+        assert_eq!(d.units, 2);
         assert!(inbox.join("Sách/Tập thơ.epub").is_file());
-        run(&cfg, &fake, &TriageOptions { dry_run: false, ..Default::default() }).unwrap();
-        assert!(inbox.join("Bộ/Dragon Ball 1.cbz").is_file(), "truyện để nguyên");
-        assert!(!inbox.join("Bộ/phim.mp4").exists(), "video trong thư mục còn sách vẫn bị dọn");
-        assert!(inbox.join("zips/Cổ tích.zip").is_file(), "file nén để nguyên");
-        assert!(!inbox.join("Sách").exists());
+        assert!(inbox.join("zips/Cổ tích.zip").is_file(), "dry-run không giải nén / xoá");
+        let r = run(&cfg, &fake, &TriageOptions { dry_run: false, ..Default::default() }).unwrap();
+        assert!(root.join("Khác/D/D-01/Dragon Ball 1.cbz").is_file(), "không có thư mục truyện tranh → Khác");
+        assert_eq!(r.deleted_archives.len(), 1, "{r:?}");
+        assert!(
+            !fake.0.borrow().iter().any(|p| p.ends_with("Cổ tích.zip")),
+            "file nén lỗi xoá hẳn, không qua Thùng rác"
+        );
         assert!(root.join("Thơ/Tập thơ.epub").is_file());
+        assert!(!inbox.join("Bộ").exists() && !inbox.join("zips").exists() && !inbox.join("Sách").exists());
+        assert_eq!(std::fs::read_dir(&inbox).unwrap().count(), 0, "hộp thư đến phải rỗng");
         cfg.read_only = true;
         assert!(run(&cfg, &fake, &TriageOptions { dry_run: false, ..Default::default() }).is_err());
+    }
+
+    fn make_zip(path: &Path, entries: &[(&str, &[u8])]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut z = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        for (n, b) in entries {
+            z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(b).unwrap();
+        }
+        z.finish().unwrap();
+    }
+
+    #[test]
+    fn archives_are_extracted_deleted_and_triaged() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let cfg = Config { library_root: Some(root.to_path_buf()), ..Config::default() };
+        let inbox = root.join("Chưa phân loại");
+        write(&root.join("truyen tranh/.keep"), b"");
+        // zip chứa sách + zip lồng bên trong + tên thoát ra ngoài
+        let mut inner = Vec::new();
+        {
+            let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut inner));
+            z.start_file("Trinh thám/Vụ án lạ.epub", zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(b"vu an").unwrap();
+            z.finish().unwrap();
+        }
+        make_zip(
+            &inbox.join("a/Bộ sách.zip"),
+            &[("Tập thơ xuân.epub", b"tho"), ("../thoat.epub", b"x"), ("long.zip", &inner), ("__MACOSX/._x", b"m")],
+        );
+        // 7z chứa truyện tranh
+        let p7 = inbox.join("b/Truyện.7z");
+        std::fs::create_dir_all(p7.parent().unwrap()).unwrap();
+        let mut w = sevenz_rust2::ArchiveWriter::create(&p7).unwrap();
+        w.push_archive_entry(
+            sevenz_rust2::ArchiveEntry::new_file("Nhat Ky Chu Be 1.cbz"),
+            Some(std::io::Cursor::new(b"cbz".to_vec())),
+        )
+        .unwrap();
+        w.finish().unwrap();
+        // RAR thật (fixture truyện .cbr là file RAR)
+        let rar = inbox.join("c/Ảnh.rar");
+        std::fs::create_dir_all(rar.parent().unwrap()).unwrap();
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rar-comic.cbr"), &rar).unwrap();
+        // EPUB bị bung
+        write(&inbox.join("d/Truyện ma (12)/mimetype"), b"application/epub+zip");
+        write(&inbox.join("d/Truyện ma (12)/META-INF/container.xml"), b"<container/>");
+        write(&inbox.join("d/Truyện ma (12)/OEBPS/a.xhtml"), b"<html/>");
+        let fake = Fake(RefCell::new(vec![]));
+        let r = run(&cfg, &fake, &TriageOptions { dry_run: false, ..Default::default() }).unwrap();
+        assert_eq!(r.extracted_archives, 4, "zip, zip lồng, 7z, rar: {r:?}");
+        assert_eq!(r.repacked_epubs, 1, "{r:?}");
+        assert!(r.failures.is_empty(), "{:?}", r.failures);
+        assert!(root.join("Thơ/Tập thơ xuân.epub").is_file());
+        assert!(root.join("Trinh thám - Hình sự/Vụ án lạ.epub").is_file());
+        assert!(root.join("truyen tranh/Nhat Ky Chu Be 1.cbz").is_file(), "truyện tranh vào thư mục truyện tranh");
+        assert!(!root.join("thoat.epub").exists() && !inbox.join("a/thoat.epub").exists());
+        let epub = walkdir::WalkDir::new(root.join("Khác"))
+            .into_iter()
+            .flatten()
+            .find(|e| e.file_name() == "Truyện ma (12).epub")
+            .expect("EPUB bị bung được đóng gói lại");
+        let mut z = zip::ZipArchive::new(std::fs::File::open(epub.path()).unwrap()).unwrap();
+        assert_eq!(z.by_index(0).unwrap().name(), "mimetype");
+        assert_eq!(std::fs::read_dir(&inbox).unwrap().count(), 0, "hộp thư đến phải rỗng");
+        assert!(!fake.0.borrow().iter().any(|p| crate::unpack::is_archive(p)), "file nén xoá hẳn, không qua Thùng rác");
     }
 
     #[test]

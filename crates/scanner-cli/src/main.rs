@@ -494,6 +494,17 @@ fn run(cli: Cli, home: PathBuf) -> Result<()> {
                     r.junk_files_trashed,
                     r.failures.len()
                 );
+                if r.extracted_archives + r.repacked_epubs + r.deleted_archives.len() > 0 {
+                    println!(
+                        "Giải nén (đã xoá file nén): {}; EPUB bung đóng gói lại: {}; file nén lỗi đã xoá: {}",
+                        r.extracted_archives,
+                        r.repacked_epubs,
+                        r.deleted_archives.len()
+                    );
+                }
+                for f in &r.deleted_archives {
+                    eprintln!("  xoá file nén lỗi: {f}");
+                }
                 for f in &r.failures {
                     eprintln!("  lỗi: {f}");
                 }

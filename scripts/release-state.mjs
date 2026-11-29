@@ -31,6 +31,9 @@ const TARGETS = {
 };
 // iPhone dùng chung app (và mã nguồn) với iPad; theo dõi riêng để biết bản trên mỗi máy cài lúc nào.
 TARGETS.iphone = TARGETS.ipad;
+// Bản .ipa chưa ký (build-ipad.command --unsigned): ký + cài ở máy khác bằng Sideloadly/SideStore, nên không cần build lại
+// mỗi 7 ngày. Theo dõi riêng để không lẫn với bản đã ký.
+TARGETS['ipad-unsigned'] = TARGETS.ipad;
 // Android cũng dùng chung crate và giao diện với iPad/iPhone, thêm script build riêng. APK không hết hạn nên không cần ký lại.
 TARGETS.android = { ...TARGETS.ipad, paths: [...TARGETS.ipad.paths.filter((p) => p !== 'scripts/ipad-install.sh'), 'build-android.command'] };
 // App iPad tự ký bằng Apple ID miễn phí hết hạn sau 7 ngày: quá 6 ngày thì build/cài lại (không tăng phiên bản).
@@ -39,7 +42,7 @@ const RESIGN_DAYS = 6;
 const [cmd, target, ...rest] = process.argv.slice(2);
 const T = TARGETS[target];
 if (!T || !['check', 'record'].includes(cmd)) {
-  console.error('dùng: release-state.mjs check|record windows|ipad|iphone|android …');
+  console.error('dùng: release-state.mjs check|record windows|ipad|iphone|ipad-unsigned|android …');
   process.exit(2);
 }
 const stateFile = join(root, 'dist', `${target}-release.json`);
@@ -66,8 +69,10 @@ if (cmd === 'check') {
   const state = readState();
   const confVersion = JSON.parse(readFileSync(join(root, T.conf), 'utf8')).version || '0.1.0';
   const fp = fingerprint();
-  // iPhone đánh số tiếp theo bản lớn nhất của cả iPad lẫn iPhone (cùng một app).
-  const peers = [state, target === 'iphone' ? readStateOf('ipad') : null].filter(Boolean).map((x) => x.version);
+  // iPad, iPhone và bản chưa ký là cùng một app: đánh số tiếp theo bản lớn nhất của cả ba.
+  const apple = ['ipad', 'iphone', 'ipad-unsigned'];
+  const peers = [state, ...(apple.includes(target) ? apple.filter((t) => t !== target).map(readStateOf) : [])]
+    .filter(Boolean).map((x) => x.version);
   const base = [confVersion, ...peers].reduce((m, v) => (cmpVer(v, m) > 0 ? v : m));
   const ageDays = state?.builtAt ? (Date.now() - Date.parse(state.builtAt)) / 86400e3 : Infinity;
   let action, reason;

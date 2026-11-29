@@ -85,6 +85,24 @@ pub fn trash_items_with(
         return Err(Error::ReadOnly);
     }
     let batch = db::new_batch(conn, kind, None)?;
+    trash_items_in_batch(conn, cfg, trasher, batch, kind, items, cancel, on)
+}
+
+/// Như [`trash_items_with`] nhưng ghi vào lô `batch` đã có (nhiều lần gọi dồn chung một lô trong Hoạt động).
+#[allow(clippy::too_many_arguments)]
+pub fn trash_items_in_batch(
+    conn: &Connection,
+    cfg: &Config,
+    trasher: &dyn Trasher,
+    batch: i64,
+    kind: &str,
+    items: &[TrashItem],
+    cancel: Option<&AtomicBool>,
+    on: Option<crate::OnStep>,
+) -> Result<TrashReport> {
+    if cfg.read_only {
+        return Err(Error::ReadOnly);
+    }
     let mut rep = TrashReport { batch_id: batch, ..Default::default() };
     let total = items.len();
     let step = |done: usize| {

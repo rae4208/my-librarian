@@ -11,14 +11,19 @@
 #                                     đăng ký vào team từ lần cài trước). Cài .ipa ở máy khác: install-ios.cmd /
 #                                     install-ios.command (docs/IPAD.md mục "Build ở Mac khác, cài ở nhà").
 #   LIBRARIAN_IPA_SHARE=<thư mục>     tuỳ chọn; chép thêm .ipa vào đây (vd. thư mục Google Drive/OneDrive/iCloud Drive)
+#   LIBRARIAN_UNSIGNED=1              tuỳ chọn; build .ipa CHƯA KÝ (không cần Team ID, thiết bị hay provisioning profile).
+#                                     Ký + cài ở máy khác bằng Sideloadly / SideStore (docs/IPAD.md mục "Bản chưa ký").
 # Thường không gọi trực tiếp – dùng ./build-ipad.command ở thư mục gốc.
 # Đã chạy được trên iPad Air 5 / iPadOS 27 / Xcode 27.2 (2026-11-09).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
 
-: "${LIBRARIAN_IPAD_TEAM:?Đặt LIBRARIAN_IPAD_TEAM=<Team ID> (xem docs/IPAD.md)}"
-export APPLE_DEVELOPMENT_TEAM="$LIBRARIAN_IPAD_TEAM"
+UNSIGNED="${LIBRARIAN_UNSIGNED:-}"
+if [ -z "$UNSIGNED" ]; then
+  : "${LIBRARIAN_IPAD_TEAM:?Đặt LIBRARIAN_IPAD_TEAM=<Team ID> (xem docs/IPAD.md)}"
+  export APPLE_DEVELOPMENT_TEAM="$LIBRARIAN_IPAD_TEAM"
+fi
 BUNDLE_ID=vn.hungtrieu.mylibrarian.ipad
 KIND="${LIBRARIAN_DEVICE_KIND:-iPad}"
 case "$KIND" in iPad|iPhone) ;; *) echo "LIBRARIAN_DEVICE_KIND phải là iPad hoặc iPhone"; exit 1 ;; esac
@@ -29,7 +34,9 @@ rustup target add aarch64-apple-ios >/dev/null
 IPA_ONLY="${LIBRARIAN_IPA_ONLY:-}"
 UDID=""
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
-if [ -n "$IPA_ONLY" ]; then
+if [ -n "$UNSIGNED" ]; then
+  echo "▶ Build .ipa chưa ký – ký + cài sau bằng Sideloadly (Windows) hoặc SideStore (trên $KIND)"
+elif [ -n "$IPA_ONLY" ]; then
   echo "▶ Chỉ build .ipa (không cài) – cài sau bằng install-ios.cmd / install-ios.command trên máy có cắm $KIND"
 else
 # Tìm UDID của thiết bị qua JSON (cột chữ của `devicectl list devices` có dấu cách trong tên/model, không tách được).
@@ -65,6 +72,34 @@ set_bool LSSupportsOpeningDocumentsInPlace
 set_str NSCameraUsageDescription "Quét mã QR để ghép nối với My Librarian trên máy tính"
 set_str NSLocalNetworkUsageDescription "Kết nối với My Librarian trên máy tính trong mạng Wi-Fi để tải sách"
 
+# Số phiên bản: ghi đè "version" của tauri.conf.json khi build (không sửa file trong repo).
+VERSION_ARGS=()
+if [ -n "${LIBRARIAN_IPAD_VERSION:-}" ]; then
+  printf '{"version":"%s"}\n' "$LIBRARIAN_IPAD_VERSION" > "$TMP/version.json"
+  VERSION_ARGS=(--config "$TMP/version.json")
+  echo "  phiên bản $LIBRARIAN_IPAD_VERSION"
+fi
+
+# Bản chưa ký: Tauri build + archive + đóng .ipa với --no-sign. Không đụng tới Keychain/profile. Bundle ID giữ nguyên
+# (vn.hungtrieu.mylibrarian.ipad); Sideloadly có thể đổi nó nếu Apple ID ký không phải chủ của ID này.
+if [ -n "$UNSIGNED" ]; then
+  touch "$TMP/start"
+  cargo tauri ios build --no-sign ${VERSION_ARGS[@]+"${VERSION_ARGS[@]}"}
+  SRC=$(find gen/apple/build -name '*.ipa' -type f -newer "$TMP/start" 2>/dev/null | head -1)
+  [ -n "$SRC" ] || { echo "Build không ra .ipa mới – xem lỗi phía trên."; exit 1; }
+  IPA_NAME="My-Librarian-${LIBRARIAN_IPAD_VERSION:-dev}-unsigned.ipa"
+  if [ -n "${LIBRARIAN_IPAD_OUT:-}" ]; then
+    mkdir -p "$LIBRARIAN_IPAD_OUT" && cp "$SRC" "$LIBRARIAN_IPAD_OUT/$IPA_NAME"
+    echo "  đã lưu: $LIBRARIAN_IPAD_OUT/$IPA_NAME"
+  fi
+  if [ -n "${LIBRARIAN_IPA_SHARE:-}" ]; then
+    mkdir -p "$LIBRARIAN_IPA_SHARE" && cp "$SRC" "$LIBRARIAN_IPA_SHARE/$IPA_NAME" \
+      && echo "  đã chép .ipa vào: $LIBRARIAN_IPA_SHARE" || echo "  (không chép được .ipa vào $LIBRARIAN_IPA_SHARE)"
+  fi
+  echo "✔ Xong. Ký + cài: Sideloadly trên Windows (cắm $KIND, kéo file .ipa vào, đăng nhập Apple ID, Start). Xem docs/IPAD.md."
+  exit 0
+fi
+
 # Personal Team chỉ cấp provisioning profile cho thiết bị đã đăng ký vào team. `cargo tauri ios build` build cho
 # "Any iOS Device" nên không tự đăng ký → lỗi "Your team has no devices". Lần đầu: gọi xcodebuild với đúng iPad để
 # Xcode đăng ký thiết bị và tạo profile. Bước Rust trong lần gọi này sẽ lỗi (nó cần tauri CLI chạy song song) – bỏ qua.
@@ -73,13 +108,19 @@ has_profile() {
            "$HOME/Library/MobileDevice/Provisioning Profiles"/*.mobileprovision; do
     [ -f "$f" ] || continue
     P=$(security cms -D -i "$f" 2>/dev/null) || continue
-    grep -q "$LIBRARIAN_IPAD_TEAM.$BUNDLE_ID" <<<"$P" && { [ -z "$UDID" ] || grep -q "$UDID" <<<"$P"; } && return 0
+    grep -q "$LIBRARIAN_IPAD_TEAM.$BUNDLE_ID" <<<"$P" || continue
+    [ -z "$UDID" ] || grep -q "$UDID" <<<"$P" || continue
+    # Profile Personal Team chỉ sống 7 ngày; profile hết hạn vẫn nằm trong thư mục nhưng Xcode không dùng được, và
+    # không tự tạo lại khi build "Any iOS Device" → "Your team has no devices". Bỏ qua profile hết hạn.
+    EXP=$(plutil -extract ExpirationDate raw -o - - <<<"$P" 2>/dev/null || true)
+    node -e 'process.exit(Date.parse(process.argv[1]) > Date.now() + 36e5 ? 0 : 1)' "$EXP" && return 0
   done
   return 1
 }
 if [ -n "$IPA_ONLY" ] && ! has_profile; then
-  echo "Mac này chưa có provisioning profile cho $BUNDLE_ID. Cần cài trực tiếp một lần (cắm $KIND vào Mac này, chạy"
-  echo "không có --ipa) để đăng ký thiết bị vào Personal Team $LIBRARIAN_IPAD_TEAM."; exit 1
+  echo "Mac này không có provisioning profile còn hạn cho $BUNDLE_ID (Personal Team: hết hạn sau 7 ngày, Xcode chỉ"
+  echo "cấp lại khi có thiết bị). Cắm $KIND vào Mac này (hoặc cùng Wi-Fi, đã ghép), mở khoá rồi chạy lại KHÔNG có --ipa"
+  echo "một lần để tạo profile mới; sau đó --ipa lại dùng được đến khi profile mới hết hạn."; exit 1
 fi
 if ! has_profile; then
   echo "▶ Đăng ký $KIND vào Personal Team và tạo provisioning profile (lần đầu)"
@@ -101,13 +142,6 @@ fi
 
 echo "▶ Build (release, ký bằng Personal Team $LIBRARIAN_IPAD_TEAM)"
 touch "$TMP/start"
-# Số phiên bản: ghi đè "version" của tauri.conf.json khi build (không sửa file trong repo).
-VERSION_ARGS=()
-if [ -n "${LIBRARIAN_IPAD_VERSION:-}" ]; then
-  printf '{"version":"%s"}\n' "$LIBRARIAN_IPAD_VERSION" > "$TMP/version.json"
-  VERSION_ARGS=(--config "$TMP/version.json")
-  echo "  phiên bản $LIBRARIAN_IPAD_VERSION"
-fi
 cargo tauri ios build --export-method debugging ${VERSION_ARGS[@]+"${VERSION_ARGS[@]}"} \
   || echo "  (bước đóng gói .ipa lỗi – dùng .app đã ký nếu có)"
 

@@ -56,8 +56,9 @@ export class TOCProgress {
 }
 
 export class SectionProgress {
-    constructor(sections, sizePerLoc, sizePerTimeUnit) {
-        this.sizes = sections.map(s => s.linear != 'no' && s.size > 0 ? s.size : 0)
+    // `skip`: tập chỉ số chương không tính vào tiến độ (chú thích cuối sách) – My Librarian
+    constructor(sections, sizePerLoc, sizePerTimeUnit, skip) {
+        this.sizes = sections.map((s, i) => s.linear != 'no' && s.size > 0 && !skip?.has(i) ? s.size : 0)
         this.sizePerLoc = sizePerLoc
         this.sizePerTimeUnit = sizePerTimeUnit
         this.sizeTotal = this.sizes.reduce((a, b) => a + b, 0)
@@ -73,6 +74,9 @@ export class SectionProgress {
     // get progress given index of and fractions within a section
     getProgress(index, fractionInSection, pageFraction = 0) {
         const { sizes, sizePerLoc, sizePerTimeUnit, sizeTotal } = this
+        // chương trống (vd. chú thích toàn <aside> bị ẩn) cho 0/0 → NaN: coi như đầu chương – My Librarian
+        if (!Number.isFinite(fractionInSection)) fractionInSection = 0
+        if (!Number.isFinite(pageFraction)) pageFraction = 0
         const sizeInSection = sizes[index] ?? 0
         const sizeBefore = sizes.slice(0, index).reduce((a, b) => a + b, 0)
         const size = sizeBefore + fractionInSection * sizeInSection
@@ -100,7 +104,11 @@ export class SectionProgress {
     // get index of and fraction in section based on total fraction
     getSection(fraction) {
         if (fraction <= 0) return [0, 0]
-        if (fraction >= 1) return [this.sizes.length - 1, 1]
+        if (fraction >= 1) {
+            let last = this.sizes.length - 1
+            while (last > 0 && !this.sizes[last]) last--
+            return [last, 1]
+        }
         fraction = fraction + Number.EPSILON
         const { sizeTotal } = this
         let index = this.sectionFractions.findIndex(x => x > fraction) - 1

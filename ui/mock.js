@@ -319,6 +319,15 @@ const handlers = {
   start_clean_suspects: () => { setTimeout(() => emit('clean-done', { ok: true, report: { batch_id: 1, trashed: 0, freed_bytes: 0, failures: [], aborted: null, cancelled: false } }), 300); },
   decide: () => { decided.add('mb'); return 1; },
   trash_books: ({ ids }) => trash(ids),
+  suspect_keep: ({ entry }) => {
+    decided.add('mb');
+    setTimeout(() => { const r = trash(entry.drop_ids); emit('suspect-queue', { pending: 0, running: false, paused: false, refreshing: false, trashed: r.trashed, freed_bytes: r.freed_bytes, failed: 0, failures: [], aborted: null, error: null }); }, 300);
+    emit('suspect-queue', { pending: 1, running: true, paused: false, refreshing: false, trashed: 0, freed_bytes: 0, failed: 0, failures: [], aborted: null, error: null });
+    return 1;
+  },
+  suspect_queue_status: () => ({ pending: 0, running: false }),
+  cancel_suspect_queue: () => {},
+  resume_suspect_queue: () => {},
   retitle_books: ({ ids, title, renameFile, writeContent }) => ({ batch_id: 1, title, failures: [], done: ids.map(byId).map((b) => {
     const ext = b.file_name.slice(b.file_name.lastIndexOf('.')), dir = b.path.slice(0, b.path.lastIndexOf('\\') + 1);
     const old = b.path; b.title = title;

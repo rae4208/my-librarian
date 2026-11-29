@@ -8,6 +8,8 @@
 #   Không có iPad ở đây (vd. remote vào Mac công ty): ./build-ipad.command --ipa → chỉ build + xuất file .ipa đã ký,
 #     mang về cài bằng install-ios.cmd (Windows) / install-ios.command (Mac khác). Thư mục chép .ipa sang (Google Drive,
 #     OneDrive, iCloud Drive…): ghi đường dẫn vào file .ipa-share (không commit) hoặc đặt LIBRARIAN_IPA_SHARE.
+#   Không muốn build lại mỗi 7 ngày: ./build-ipad.command --unsigned → .ipa chưa ký (không cần iPad, Team ID hay
+#     profile), ký + cài ở nhà bằng Sideloadly (Windows) / SideStore. Chỉ build lại khi code đổi. Xem docs/IPAD.md.
 # Chuẩn bị máy Mac một lần: docs/IPAD.md (mục "Chuẩn bị một lần").
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -25,8 +27,15 @@ fail() { printf '\n\033[1;31m%s\033[0m\n' "$*"; exit 1; }
 command -v node >/dev/null || fail "Thiếu Node.js – cài từ https://nodejs.org rồi chạy lại."
 command -v cargo >/dev/null || fail "Thiếu Rust – xem $DOC mục Chuẩn bị một lần."
 
+IPA_ONLY=""; UNSIGNED=""
+for a in "$@"; do
+  case "$a" in --ipa) IPA_ONLY=1 ;; --unsigned) UNSIGNED=1; IPA_ONLY=1 ;; esac
+done
+# Bản chưa ký là một .ipa chung cho iPad và iPhone, theo dõi riêng với bản đã ký.
+STATE_TARGET="$TARGET"; [ -n "$UNSIGNED" ] && STATE_TARGET=ipad-unsigned
+
 # Team ID (trường OU của chứng chỉ "Apple Development") – hỏi một lần, lưu vào .ipad-team (không commit).
-if [ -z "${LIBRARIAN_IPAD_TEAM:-}" ]; then
+if [ -z "$UNSIGNED" ] && [ -z "${LIBRARIAN_IPAD_TEAM:-}" ]; then
   if [ -s .ipad-team ]; then
     LIBRARIAN_IPAD_TEAM=$(tr -d '[:space:]' < .ipad-team)
   else
@@ -37,10 +46,7 @@ if [ -z "${LIBRARIAN_IPAD_TEAM:-}" ]; then
     echo "$LIBRARIAN_IPAD_TEAM" > .ipad-team
   fi
 fi
-export LIBRARIAN_IPAD_TEAM
-
-IPA_ONLY=""
-for a in "$@"; do [ "$a" = --ipa ] && IPA_ONLY=1; done
+export LIBRARIAN_IPAD_TEAM="${LIBRARIAN_IPAD_TEAM:-}"
 if [ -z "${LIBRARIAN_IPA_SHARE:-}" ] && [ -s .ipa-share ]; then
   LIBRARIAN_IPA_SHARE=$(head -1 .ipa-share | sed 's/[[:space:]]*$//')
   LIBRARIAN_IPA_SHARE="${LIBRARIAN_IPA_SHARE/#\~/$HOME}"
@@ -55,7 +61,7 @@ else
   echo "Trên Mac có thay đổi chưa commit – không git pull, build bằng code hiện có."
 fi
 
-eval "$(node scripts/release-state.mjs check "$TARGET" --shell "$@")"
+eval "$(node scripts/release-state.mjs check "$STATE_TARGET" --shell "$@")"
 if [ "$action" = none ]; then
   ok "Không có thay đổi mã nguồn kể từ bản $lastVersion (build lúc $lastBuiltAt) – không build gì."
   echo "Bản mới nhất: $lastFolder"
@@ -68,6 +74,7 @@ if [ "$action" = none ]; then
       echo "Bản này chưa có file .ipa – chạy ./build-$TARGET.command --ipa --force để build lại."
     fi
   fi
+  [ -n "$UNSIGNED" ] && exit 0
   echo "App trên $DEV hết hạn 7 ngày sau lần cài; khi gần hết hạn, chạy lại file này là tự cài lại."
   exit 0
 fi
@@ -76,10 +83,17 @@ say "Bản $DEV $version – lý do: $reason"
 say "Kiểm tra (test phần đọc sách dùng chung)"
 cargo test -p librarian-core --no-default-features --features reader --lib --quiet || fail "TEST HỎNG – không build, phiên bản giữ nguyên."
 
-OUT="$PWD/dist/$TARGET/$version-$(date +%Y%m%d-%H%M%S)"
-LIBRARIAN_IPA_ONLY="$IPA_ONLY" LIBRARIAN_IPAD_VERSION="$version" LIBRARIAN_IPAD_OUT="$OUT" scripts/ipad-install.sh || fail "BUILD/CÀI HỎNG – xem lỗi phía trên và bảng 'Nếu gặp lỗi' trong $DOC. Phiên bản giữ nguyên."
+OUT="$PWD/dist/$STATE_TARGET/$version-$(date +%Y%m%d-%H%M%S)"
+LIBRARIAN_UNSIGNED="$UNSIGNED" LIBRARIAN_IPA_ONLY="$IPA_ONLY" LIBRARIAN_IPAD_VERSION="$version" LIBRARIAN_IPAD_OUT="$OUT" scripts/ipad-install.sh || fail "BUILD/CÀI HỎNG – xem lỗi phía trên và bảng 'Nếu gặp lỗi' trong $DOC. Phiên bản giữ nguyên."
 
-node scripts/release-state.mjs record "$TARGET" "$version" "$OUT" "$fingerprint"
+node scripts/release-state.mjs record "$STATE_TARGET" "$version" "$OUT" "$fingerprint"
+if [ -n "$UNSIGNED" ]; then
+  ok "XONG – đã build bản $version chưa ký (dùng cho cả iPad và iPhone)."
+  echo "File .ipa: $(ls "$OUT"/*.ipa 2>/dev/null | head -1)"
+  [ -n "$LIBRARIAN_IPA_SHARE" ] && echo "Đã chép vào: $LIBRARIAN_IPA_SHARE"
+  echo "Ký + cài: Sideloadly trên Windows (cắm $DEV, kéo file .ipa vào, đăng nhập Apple ID, Start). Xem $DOC mục \"Bản chưa ký\"."
+  exit 0
+fi
 if [ -n "$IPA_ONLY" ]; then
   ok "XONG – đã build bản $DEV $version (chưa cài)."
   echo "File .ipa: $(ls "$OUT"/*.ipa 2>/dev/null | head -1)"

@@ -115,13 +115,13 @@ class Reader {
     const backBtn = btn('‹ Thư viện', 'Quay lại thư viện (Esc)', () => this.close(), { class: 'r-btn text' });
     const styleBtn = btn('Aa', 'Giao diện đọc', () => this.togglePanel('style'));
     const moreBtn = btn('⋯', 'Thêm', (e) => this.moreMenu(e));
-    this.top = h('header', { class: 'r-top' + (this.ctx.leftHand ? ' left-hand' : '') },
-      // Cầm máy tay trái: đánh dấu trang, mục lục, tìm, Aa ở góc trái; quay lại và "Thêm" sang phải.
-      this.ctx.leftHand ? h('div', { class: 'r-group' }, this.markBtn, this.tocBtn, this.searchBtn, styleBtn)
-        : h('div', { class: 'r-group' }, backBtn, this.tocBtn),
-      this.titleEl,
-      this.ctx.leftHand ? h('div', { class: 'r-group' }, moreBtn, backBtn)
-        : h('div', { class: 'r-group' }, this.markBtn, this.searchBtn, styleBtn, moreBtn));
+    // Cầm máy tay trái: đánh dấu trang, mục lục, tìm, Aa ở góc trái; quay lại và "Thêm" sang phải.
+    this.leftGroup = this.ctx.leftHand ? h('div', { class: 'r-group' }, this.markBtn, this.tocBtn, this.searchBtn, styleBtn)
+      : h('div', { class: 'r-group' }, backBtn, this.tocBtn);
+    this.rightGroup = this.ctx.leftHand ? h('div', { class: 'r-group' }, moreBtn, backBtn)
+      : h('div', { class: 'r-group' }, this.markBtn, this.searchBtn, styleBtn, moreBtn);
+    this.markSide = this.ctx.leftHand ? 'left' : 'right';
+    this.top = h('header', { class: 'r-top' + (this.ctx.leftHand ? ' left-hand' : '') }, this.leftGroup, this.titleEl, this.rightGroup);
     this.bottom = h('footer', { class: 'r-bottom' }, this.preview,
       h('div', { class: 'r-row' }, this.posLeft, this.nextVolBtn, this.posRight), this.slider);
     this.panel = h('aside', { class: 'r-panel', hidden: true, role: 'dialog' });
@@ -284,14 +284,24 @@ class Reader {
     }, ms);
   }
   toggleChrome() { this.setChrome(!this.chrome); if (this.chrome) this.autoHide(3500); }
+  /** Đưa nút đánh dấu trang sang mép bên người dùng vừa chạm/bấm (nửa trái → góc trái, nửa phải → góc phải).
+   *  Chỉ là di chuyển DOM đồng bộ, chạy trước khi thanh hiện ra nên nút xuất hiện đúng bên ngay khung hình đầu. */
+  placeMark(xFrac) {
+    if (!this.markBtn || !(xFrac >= 0 && xFrac <= 1)) return;
+    const side = xFrac < 0.5 ? 'left' : 'right';
+    if (side === this.markSide) return;
+    this.markSide = side;
+    if (side === 'left') this.leftGroup.prepend(this.markBtn); else this.rightGroup.append(this.markBtn);
+  }
   mouse(e) {
     const y = e.clientY, H = innerHeight;
-    if (y < 70 || y > H - 90) { if (!this.chrome) this.setChrome(true); clearTimeout(this.hideT); }
+    if (y < 70 || y > H - 90) { if (!this.chrome) { this.placeMark(e.clientX / innerWidth); this.setChrome(true); } clearTimeout(this.hideT); }
     else if (this.chrome && this.panel.hidden && this.pop.hidden) this.autoHide(1500);
   }
   /** Chạm/bấm trong trang: mép trái/phải lật trang, giữa hiện/ẩn thanh điều khiển. */
   tap(xFrac) {
     if (!this.pop.hidden || !this.panel.hidden) { this.closeOverlays(); return; }
+    this.placeMark(xFrac);
     if (this.engine.paged?.() !== false && xFrac < 0.28) { this.engine.dir?.() === 'rtl' ? this.next() : this.prev(); return; }
     if (this.engine.paged?.() !== false && xFrac > 0.72) { this.engine.dir?.() === 'rtl' ? this.prev() : this.next(); return; }
     this.toggleChrome();

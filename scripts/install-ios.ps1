@@ -79,7 +79,7 @@ if (-not $Ipa) {
     if ($env:LIBRARIAN_IPA_DIR) { $dirs += $env:LIBRARIAN_IPA_DIR }
     $dirs += (Join-Path $root 'dist'), (Join-Path $env:USERPROFILE 'Downloads')
     $found = foreach ($d in $dirs) {
-        if ($d -and (Test-Path $d)) { Get-ChildItem $d -Filter 'My-Librarian-*.ipa' -Recurse -Depth 2 -File -ErrorAction SilentlyContinue }
+        if ($d -and (Test-Path $d)) { Get-ChildItem $d -Filter 'My-Librarian-*.ipa' -Recurse -Depth 2 -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*-unsigned.ipa' } }
     }
     $pick = $found | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $pick) {

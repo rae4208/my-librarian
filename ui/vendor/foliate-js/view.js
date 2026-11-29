@@ -231,6 +231,32 @@ export class View extends HTMLElement {
         })
     }
     async open(book) {
+        // My Librarian – các chương chú thích ở cuối sách (Endnotes, "Chú thích"…) không tính vào % đã đọc:
+        // chúng thường rất dài (sách Sachvui: 150 KB chú thích sau 240 KB nội dung) nên đọc tới "Lời cảm ơn" mới được 61%.
+        const trailingNotes = async (book, splitHref) => {
+            const NAME = /(^|[\/_\-. ])(foot|end|rear)?notes?([_\-. \d]|$)|footnote|endnote|chu[_\- ]?thich|ghi[_\- ]?chu/i
+            const LABEL = /^\s*(chú thích|chu thich|ghi chú|chú giải|notes?|endnotes?|footnotes?)\s*$/i
+            const noteIds = new Set()
+            const walk = async items => {
+                for (const item of items ?? []) {
+                    if (LABEL.test(item.label ?? '')) {
+                        const [id] = await Promise.resolve(splitHref(item.href)).catch(() => null) ?? []
+                        if (id != null) noteIds.add(id)
+                    }
+                    await walk(item.subitems)
+                }
+            }
+            await walk(book.toc)
+            const skip = new Set()
+            for (let i = book.sections.length - 1; i > 0; i--) {
+                const s = book.sections[i]
+                if (s.linear === 'no' || !(s.size > 0)) continue
+                if (noteIds.has(s.id) || NAME.test(String(s.id ?? ''))) skip.add(i)
+                else break
+            }
+            // không bao giờ bỏ hết nội dung
+            return skip.size && book.sections.some((s, i) => !skip.has(i) && s.linear !== 'no' && s.size > 0) ? skip : null
+        }
         if (typeof book === 'string'
         || typeof book.arrayBuffer === 'function'
         || book.isDirectory) book = await makeBook(book)
@@ -239,9 +265,10 @@ export class View extends HTMLElement {
 
         if (book.splitTOCHref && book.getTOCFragment) {
             const ids = book.sections.map(s => s.id)
-            this.#sectionProgress = new SectionProgress(book.sections, 1500, 1600)
             const splitHref = book.splitTOCHref.bind(book)
             const getFragment = book.getTOCFragment.bind(book)
+            const skip = await trailingNotes(book, splitHref)
+            this.#sectionProgress = new SectionProgress(book.sections, 1500, 1600, skip)
             this.#tocProgress = new TOCProgress()
             await this.#tocProgress.init({
                 toc: book.toc ?? [], ids, splitHref, getFragment })

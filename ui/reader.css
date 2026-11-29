@@ -17,7 +17,7 @@ body.reading { overflow: hidden; }
 .reader .btn { color: var(--r-fg); }
 
 /* ---------- vùng nội dung */
-.r-stage { position: absolute; inset: 0; overflow: hidden; background: var(--r-bg); outline: none; }
+.r-stage { position: absolute; inset: 0; overflow: hidden; background: var(--r-bg); outline: none; touch-action: manipulation; }
 .r-stage foliate-view { display: block; width: 100%; height: 100%; }
 
 /* ---------- thanh trên / dưới */

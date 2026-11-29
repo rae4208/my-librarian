@@ -214,7 +214,7 @@ pub fn pair_confidence(a: &Book, b: &Book) -> u8 {
     }
     if let (Some(va), Some(vb)) = (a.volume, b.volume) {
         if va != vb {
-            score = score.min(50); // khác tập: không bao giờ tự dọn
+            score = score.min(MIN_SUSPECT_AUTO as i32 - 1); // khác tập: không bao giờ tự dọn (dưới ngưỡng thấp nhất)
         }
     }
     score.clamp(0, 100) as u8
@@ -564,7 +564,8 @@ pub fn suspect_groups_with(
         let has_deleted = real.len() < members.len();
         out.push(SuspectGroup { key, reason: rs.join("; "), members, confidence, keeper_id, has_deleted });
     }
-    Ok(Some(out))
+    // Nhóm người dùng đã duyệt, đang chờ xoá ở nền: không hiện lại, không tự dọn (có thể chọn bản giữ khác).
+    Ok(Some(crate::suspect_queue::exclude_queued(conn, out)?))
 }
 
 fn load_decisions(conn: &Connection) -> Result<HashSet<(String, String)>> {

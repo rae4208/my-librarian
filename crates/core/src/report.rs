@@ -332,6 +332,14 @@ pub fn sync_suspects(conn: &Connection, groups: usize) -> Result<bool> {
     update_stats(conn, |st| std::mem::replace(&mut st.suspect_groups, groups) != groups)
 }
 
+/// Cộng `delta` vào số nhóm nghi trùng trên badge (không tính lại – rẻ, dùng sau mỗi lần duyệt tay).
+pub fn adjust_suspects(conn: &Connection, delta: i64) -> Result<bool> {
+    update_stats(conn, |st| {
+        let n = (st.suspect_groups as i64 + delta).max(0) as usize;
+        std::mem::replace(&mut st.suspect_groups, n) != n
+    })
+}
+
 fn update_stats(conn: &Connection, f: impl FnOnce(&mut ReportStats) -> bool) -> Result<bool> {
     let Some(rep) = latest(conn)? else { return Ok(false) };
     let Some(mut st) = rep.stats else { return Ok(false) };

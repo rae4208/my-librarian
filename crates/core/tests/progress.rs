@@ -67,6 +67,16 @@ fn library(tmp: &Path) -> Library {
     for k in 0..6 {
         write(&root.join(format!("Chưa phân loại/Rác {k}/anh.jpg")), b"img");
     }
+    // File nén → bước giải nén (`triage_extract`).
+    {
+        use std::io::Write;
+        let z = root.join("Chưa phân loại/Nén/Bộ thơ.zip");
+        std::fs::create_dir_all(z.parent().unwrap()).unwrap();
+        let mut w = zip::ZipWriter::new(std::fs::File::create(&z).unwrap());
+        w.start_file("Tập thơ nén.epub", zip::write::SimpleFileOptions::default()).unwrap();
+        w.write_all(b"tho nen").unwrap();
+        w.finish().unwrap();
+    }
     write(&root.join("Thơ/Bản A.txt"), b"cung noi dung");
     write(&root.join("Thơ/Bản B.txt"), b"cung noi dung");
     let mut lib = Library::open(&tmp.join("home")).unwrap();
@@ -127,6 +137,7 @@ fn every_phase_is_reported_and_stalls_are_caught() {
         "count",
         "scan",
         "triage",
+        "triage_extract",
         "triage_read",
         "triage_clean",
         "hash_quick",

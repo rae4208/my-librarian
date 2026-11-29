@@ -44,7 +44,7 @@ if [ -z "$IPA" ]; then
     [ -d "$d" ] || continue
     while IFS= read -r f; do
       if [ -z "$IPA" ] || [ "$f" -nt "$IPA" ]; then IPA="$f"; fi
-    done < <(find "$d" -maxdepth 3 -name 'My-Librarian-*.ipa' -type f 2>/dev/null)
+    done < <(find "$d" -maxdepth 3 -name 'My-Librarian-*.ipa' ! -name '*-unsigned.ipa' -type f 2>/dev/null)
   done
   [ -n "$IPA" ] || fail "Không thấy file My-Librarian-*.ipa. Chạy: ./install-ios.command <file.ipa>, hoặc ghi thư mục chứa .ipa vào file .ipa-share. Đã tìm trong: ${DIRS[*]}"
 fi

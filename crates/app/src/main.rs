@@ -19,8 +19,9 @@ use librarian_core::report::{self, ReportStats};
 use librarian_core::retitle::{self, RetitleOptions, RetitleReport};
 use librarian_core::scan::ScanProgress;
 use librarian_core::similar;
+use librarian_core::suspect_queue::{self, Next};
 use librarian_core::tagmap;
-use librarian_core::trash::{self, SystemTrasher, TrashReport};
+use librarian_core::trash::{self, SystemTrasher, TrashFailure, TrashReport};
 use librarian_core::volumes;
 use librarian_core::Step;
 use librarian_core::{config, db, lock, Config, Library};
@@ -50,6 +51,28 @@ struct AppState {
     pending_open: Mutex<Option<String>>,
     /// Máy chủ đồng bộ sang iPad (I3): tắt mặc định, chỉ chạy khi người dùng bật.
     sync: Mutex<Option<librarian_core::sync::SyncServer>>,
+    /// Hàng chờ xoá khi duyệt nghi trùng thủ công (luồng nền riêng, xem [`kick_queue`]).
+    queue: Arc<SuspectQueue>,
+}
+
+/// Luồng nền xoá các nhóm nghi trùng người dùng đã duyệt (`librarian_core::suspect_queue`).
+#[derive(Default)]
+struct SuspectQueue {
+    running: AtomicBool,
+    cancel: Mutex<Option<Arc<AtomicBool>>>,
+    /// Luồng hàng chờ giữ trong lúc xoá một nhóm. Quét / dọn nền đợi nhóm đang xoá xong ([`wait_queue_gate`]) rồi
+    /// mới lấy khoá quét; luồng hàng chờ thấy đang quét / dọn thì tạm dừng tới khi xong.
+    gate: Mutex<()>,
+}
+
+/// Đợi nhóm nghi trùng đang xoá dở xong (tối đa 30 giây – phòng khi luồng hàng chờ kẹt ở một lệnh xoá).
+fn wait_queue_gate(q: &SuspectQueue) {
+    for _ in 0..300 {
+        match q.gate.try_lock() {
+            Ok(_) | Err(std::sync::TryLockError::Poisoned(_)) => return,
+            Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+    }
 }
 
 type External = Arc<Mutex<HashMap<i64, PathBuf>>>;
@@ -237,6 +260,7 @@ fn start_scan(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
     *slot = Some(cancel.clone());
     let home = state.home.clone();
     let slot_ref = state.scan_cancel.clone();
+    let queue = state.queue.clone();
     std::thread::spawn(move || {
         // Giám sát treo: mỗi giây gửi "bước nào, đứng yên bao lâu" lên giao diện; quá 60 giây không có tiến
         // triển thì tự huỷ quét và báo lỗi (xem librarian_core::progress).
@@ -274,6 +298,7 @@ fn start_scan(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
             on_stall,
         );
         let res = (|| -> librarian_core::Result<ReportStats> {
+            wait_queue_gate(&queue);
             let _lock = lock::ScanLock::try_acquire(&home)?;
             let lib = Library::open(&home)?;
             let emit_step = |s: Step| {
@@ -346,6 +371,13 @@ fn busy_kind(state: &AppState) -> Option<&'static str> {
 #[tauri::command]
 fn quit_app(app: AppHandle, state: State<'_, AppState>) {
     state.quitting.store(true, Ordering::Relaxed);
+    // Hàng chờ xoá nghi trùng nằm trong DB: chỉ cần dừng sau file đang xoá, lần mở sau làm tiếp.
+    if let Ok(g) = state.queue.cancel.lock() {
+        if let Some(c) = g.as_ref() {
+            c.store(true, Ordering::Relaxed);
+        }
+    }
+    let queue = state.queue.clone();
     let slots = [state.scan_cancel.clone(), state.clean_cancel.clone()];
     for slot in &slots {
         if let Ok(g) = slot.lock() {
@@ -355,7 +387,10 @@ fn quit_app(app: AppHandle, state: State<'_, AppState>) {
         }
     }
     std::thread::spawn(move || {
-        let busy = || slots.iter().any(|s| s.lock().map(|g| g.is_some()).unwrap_or(false));
+        let busy = || {
+            slots.iter().any(|s| s.lock().map(|g| g.is_some()).unwrap_or(false))
+                || queue.running.load(Ordering::Relaxed)
+        };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
         while std::time::Instant::now() < deadline && busy() {
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -952,6 +987,7 @@ where
     drop(slot);
     let home = state.home.clone();
     let slot_ref = state.clean_cancel.clone();
+    let queue = state.queue.clone();
     std::thread::spawn(move || {
         let reported = Arc::new(AtomicBool::new(false));
         let finish_ui = {
@@ -985,6 +1021,7 @@ where
         );
         let res = (|| -> librarian_core::Result<R> {
             // Cùng khoá với quét (app + CLI): không dọn khi một tiến trình khác đang quét.
+            wait_queue_gate(&queue);
             let _lock = lock::ScanLock::try_acquire(&home)?;
             let lib = Library::open(&home)?;
             let emit_step = |s: Step| {
@@ -1045,7 +1082,213 @@ async fn decide(state: State<'_, AppState>, ids: Vec<i64>, decision: String) -> 
         "not_duplicate" => Decision::NotDuplicate,
         _ => return Err("quyết định không hợp lệ".into()),
     };
-    with_lib(&state.lib, move |lib| refreshed(lib, |lib| dedupe::decide(&lib.conn, &ids, d))).await
+    // Không tính lại toàn bộ số liệu (vài giây với thư viện lớn – duyệt tay phải nhanh): nhóm vừa duyệt biến mất nên
+    // badge trừ 1; mở lại màn "Nghi trùng" thì đếm lại chính xác.
+    with_lib(&state.lib, move |lib| {
+        let n = dedupe::decide(&lib.conn, &ids, d)?;
+        report::adjust_suspects(&lib.conn, -1)?;
+        Ok(n)
+    })
+    .await
+}
+
+// ------------------------------------------------------------------ hàng chờ xoá nghi trùng (duyệt tay)
+
+/// Tình trạng hàng chờ gửi lên giao diện (sự kiện `suspect-queue`).
+#[derive(Clone, Default, Serialize)]
+struct QueueStatus {
+    /// Số nhóm còn chờ xoá.
+    pending: usize,
+    running: bool,
+    /// Đang tạm dừng vì đang quét / dọn nền.
+    paused: bool,
+    /// Đang tính lại số liệu trùng / nghi trùng sau khi xoá xong.
+    refreshing: bool,
+    trashed: usize,
+    freed_bytes: u64,
+    failed: usize,
+    /// Chỉ có trong sự kiện cuối (running = false).
+    failures: Vec<TrashFailure>,
+    aborted: Option<String>,
+    error: Option<String>,
+}
+
+/// "Giữ bản này" khi duyệt nghi trùng: ghi nhóm vào hàng chờ (tức thì) và chạy luồng nền xoá các bản còn lại.
+#[tauri::command]
+async fn suspect_keep(app: AppHandle, state: State<'_, AppState>, entry: suspect_queue::Entry) -> CmdResult<usize> {
+    if entry.drop_ids.iter().any(|&i| i < 0) {
+        return Err("Chỉ xoá được sách trong thư viện".into());
+    }
+    let n = with_lib(&state.lib, move |lib| {
+        if lib.config.read_only {
+            return Err(librarian_core::Error::ReadOnly);
+        }
+        suspect_queue::enqueue(&lib.conn, &entry)
+    })
+    .await?;
+    kick_queue(&app);
+    Ok(n)
+}
+
+#[tauri::command]
+async fn suspect_queue_status(state: State<'_, AppState>) -> CmdResult<QueueStatus> {
+    let running = state.queue.running.load(Ordering::Relaxed);
+    let pending = with_lib(&state.lib, |lib| suspect_queue::pending(&lib.conn)).await?;
+    Ok(QueueStatus { pending, running, ..Default::default() })
+}
+
+/// Dừng xoá nền (hàng chờ giữ nguyên trong DB – bấm Tiếp tục hoặc mở lại app để xoá tiếp).
+#[tauri::command]
+fn cancel_suspect_queue(state: State<'_, AppState>) {
+    if let Ok(g) = state.queue.cancel.lock() {
+        if let Some(c) = g.as_ref() {
+            c.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+#[tauri::command]
+fn resume_suspect_queue(app: AppHandle) {
+    kick_queue(&app);
+}
+
+/// Chạy luồng xoá hàng chờ nếu chưa chạy. Xoá lần lượt từng nhóm (cùng một lô Hoạt động), báo `suspect-queue` sau
+/// mỗi nhóm, giám sát treo 60 giây như quét / dọn; tạm dừng khi đang quét / dọn nền. Hết hàng chờ thì tính lại số
+/// liệu trùng / nghi trùng một lần (`stats-updated`).
+fn kick_queue(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let q = state.queue.clone();
+    if q.running.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Ok(mut g) = q.cancel.lock() {
+        *g = Some(cancel.clone());
+    }
+    let (home, scan, clean) = (state.home.clone(), state.scan_cancel.clone(), state.clean_cancel.clone());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let slot_busy = |s: &Arc<Mutex<Option<Arc<AtomicBool>>>>| s.lock().map(|g| g.is_some()).unwrap_or(false);
+        let busy = || slot_busy(&scan) || slot_busy(&clean);
+        let emit = |st: &QueueStatus| {
+            let _ = app.emit("suspect-queue", st.clone());
+        };
+        let health_app = app.clone();
+        let stall_app = app.clone();
+        let stall_q = q.clone();
+        let watchdog = Watchdog::start_with(
+            cancel.clone(),
+            progress::STALL_LIMIT,
+            move |h| {
+                let _ = health_app.emit("suspect-queue-health", h);
+            },
+            move |stall: &progress::Stall| {
+                // Luồng xoá có thể kẹt mãi trong một lệnh xoá: mở khoá ngay để lần sau chạy lại được.
+                stall_q.running.store(false, Ordering::SeqCst);
+                let _ = stall_app
+                    .emit("suspect-queue", QueueStatus { error: Some(stall.to_string()), ..Default::default() });
+            },
+        );
+        let mut st = QueueStatus { running: true, ..Default::default() };
+        let mut done = 0usize;
+        let res = (|| -> librarian_core::Result<()> {
+            let lib = Library::open(&home)?;
+            let mut batch = None;
+            st.pending = suspect_queue::pending(&lib.conn)?;
+            emit(&st);
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                let gate = q.gate.lock().unwrap_or_else(|e| e.into_inner());
+                let lock = if busy() {
+                    None
+                } else {
+                    match lock::ScanLock::try_acquire(&home) {
+                        Ok(l) => Some(l),
+                        Err(librarian_core::Error::Locked) => None,
+                        Err(e) => return Err(e),
+                    }
+                };
+                let Some(_lock) = lock else {
+                    // Đang quét / dọn (trong app hoặc tác vụ ngầm): đợi xong rồi xoá tiếp.
+                    drop(gate);
+                    if !st.paused {
+                        st.paused = true;
+                        emit(&st);
+                    }
+                    progress::pulse();
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    continue;
+                };
+                st.paused = false;
+                if suspect_queue::pending(&lib.conn)? == 0 {
+                    break;
+                }
+                let b = match batch {
+                    Some(b) => b,
+                    None => *batch.insert(suspect_queue::new_batch(&lib.conn)?),
+                };
+                watchdog.observe(Step { phase: trash::TRASH_PHASE, done, total: done + st.pending });
+                let r = match suspect_queue::process_next(&lib.conn, &lib.config, &SystemTrasher, b, Some(&cancel))? {
+                    Next::Empty => break,
+                    Next::Done(r) => r,
+                };
+                drop(_lock);
+                drop(gate);
+                done += 1;
+                st.trashed += r.trashed;
+                st.freed_bytes += r.freed_bytes;
+                st.failed += r.failures.len();
+                if st.failures.len() < 500 {
+                    st.failures.extend(r.failures);
+                }
+                if r.aborted.is_some() {
+                    st.aborted = r.aborted;
+                    break;
+                }
+                if r.cancelled {
+                    break;
+                }
+                st.pending = suspect_queue::pending(&lib.conn)?;
+                watchdog.observe(Step { phase: trash::TRASH_PHASE, done, total: done + st.pending });
+                let failures = std::mem::take(&mut st.failures);
+                emit(&st);
+                st.failures = failures;
+            }
+            if done > 0 {
+                st.refreshing = true;
+                emit(&st);
+                watchdog.observe(Step { phase: "refresh", done: 0, total: 0 });
+                if let Err(e) = report::refresh_counts(&lib.conn, &lib.config) {
+                    tracing::warn!("cập nhật số liệu báo cáo lỗi: {e}");
+                }
+                st.refreshing = false;
+            }
+            st.pending = suspect_queue::pending(&lib.conn)?;
+            Ok(())
+        })();
+        let stall = watchdog.finish();
+        if let Err(e) = res {
+            tracing::warn!("hàng chờ xoá nghi trùng lỗi: {e}");
+            st.error = Some(e.to_string());
+        }
+        st.running = false;
+        let stopped = cancel.load(Ordering::Relaxed);
+        match &stall {
+            // Đã báo lỗi và mở khoá từ luồng giám sát (có thể đã có luồng mới chạy): không đụng tới cờ chạy nữa.
+            Some(s) => st.error = Some(s.to_string()),
+            None => q.running.store(false, Ordering::SeqCst),
+        }
+        emit(&st);
+        if done > 0 {
+            let _ = app.emit("stats-updated", ());
+        }
+        // Nhóm mới vào hàng chờ đúng lúc luồng vừa kết thúc: chạy lại.
+        if !stopped && st.error.is_none() && st.aborted.is_none() && st.pending > 0 {
+            kick_queue(&app);
+        }
+    });
 }
 
 // ------------------------------------------------------------------ phân loại
@@ -1863,6 +2106,7 @@ fn main() {
             external,
             pending_open: Mutex::new(book_arg(&args)),
             sync: Mutex::new(None),
+            queue: Arc::new(SuspectQueue::default()),
         })
         // Đóng cửa sổ khi đang quét / dọn trùng → hỏi lại trên giao diện (sự kiện `close-requested`, kèm loại việc)
         // thay vì cắt ngang.
@@ -1884,6 +2128,8 @@ fn main() {
                 }
                 b.title("My Librarian").build()?;
             }
+            // Nhóm nghi trùng đã duyệt nhưng chưa xoá xong ở lần chạy trước: xoá tiếp.
+            kick_queue(app.handle());
             // Số trùng / nghi trùng / chờ phân loại trong báo cáo có thể đã cũ (dọn ở bản trước, xoá file ngoài
             // app…): tính lại khi mở app – trên luồng riêng, kết nối riêng, SAU khi đã có cửa sổ. Tìm nghi trùng
             // có thể phải băm nhanh hàng nghìn file trên ổ chậm (kho 75k sách, ổ USB: ~4 phút); chạy trước khi
@@ -1957,6 +2203,10 @@ fn main() {
             suspect_groups,
             start_clean_suspects,
             decide,
+            suspect_keep,
+            suspect_queue_status,
+            cancel_suspect_queue,
+            resume_suspect_queue,
             propose,
             apply_moves,
             start_apply_moves,

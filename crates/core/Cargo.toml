@@ -11,7 +11,7 @@ name = "librarian_core"
 [features]
 default = ["desktop", "reader"]
 # Phần chỉ có ở app máy tính: quét, hash song song, dedupe, phân loại, Thùng rác, RAR, log ra file.
-desktop = ["reader", "dep:tiny_http", "dep:getrandom", "dep:walkdir", "dep:trash", "dep:rayon", "dep:unrar", "dep:tracing-subscriber", "dep:tracing-appender", "dep:fs4"]
+desktop = ["reader", "dep:tiny_http", "dep:getrandom", "dep:walkdir", "dep:trash", "dep:rayon", "dep:unrar", "dep:tracing-subscriber", "dep:tracing-appender", "dep:fs4", "dep:sevenz-rust2"]
 # Phần đọc sách (định dạng, bìa, reader.rs) – dùng chung với app iPad.
 reader = []
 
@@ -38,8 +38,12 @@ tiny_http = { version = "0.12", optional = true }
 getrandom = { version = "0.2", optional = true }
 ureq = { version = "2", default-features = false }
 fs4 = { version = "1.1.0", optional = true }
+# Giải nén .7z trong hộp thư đến (thuần Rust; không bật mã hoá AES – file có mật khẩu để người dùng tự giải nén).
+sevenz-rust2 = { version = "0.20", optional = true, default-features = false, features = ["bzip2", "ppmd", "deflate"] }
 
 [dev-dependencies]
 tempfile = "3"
 walkdir = "2"
 trash = "5"
+# Tạo file .7z mẫu cho test giải nén.
+sevenz-rust2 = { version = "0.20", default-features = false, features = ["compress"] }

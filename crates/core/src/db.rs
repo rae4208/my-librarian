@@ -206,6 +206,17 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE books ADD COLUMN user_meta TEXT;
     "#,
+    // v8: hàng chờ xoá khi duyệt nghi trùng thủ công (suspect_queue.rs). Ghi DB ngay lúc bấm "Giữ bản này" nên
+    // đóng app giữa chừng không mất: lần mở sau xoá tiếp. `drop_ids` / `ghost_ids`: mảng JSON id sách.
+    r#"
+    CREATE TABLE suspect_queue (
+        id INTEGER PRIMARY KEY,
+        keep_id INTEGER NOT NULL,
+        drop_ids TEXT NOT NULL,
+        ghost_ids TEXT NOT NULL DEFAULT '[]',
+        queued_at INTEGER NOT NULL
+    );
+    "#,
 ];
 
 pub fn now() -> i64 {

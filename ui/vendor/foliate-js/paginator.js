@@ -457,6 +457,12 @@ export class Paginator extends HTMLElement {
     #gen = 0
     #lastBase = null
     #lastBaseView = null
+    #lastVisual = null // vị trí trên màn hình của mép trên chương chính lúc đồng bộ gần nhất
+    #expectScroll = 0 // giá trị cuộn do chính paginator đặt – để phân biệt với người dùng cuộn
+    #lastUserScroll = -Infinity
+    // khoảng trống sau chương cuối (chế độ cuộn liền) để chương cuối ngắn hơn màn hình vẫn cuộn được lên tới mép trên
+    #tail = document.createElement('div')
+    #endLoaded = false // chương cuối sách đã nằm trong #container
     constructor() {
         super()
         this.#root.innerHTML = `<style>
@@ -567,7 +573,16 @@ export class Paginator extends HTMLElement {
         this.#observer.observe(this.#container)
         this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
         this.#container.addEventListener('scroll', () => {
-            if (this.#continuous) this.#checkPrimary()
+            const pos = this.#container[this.scrollProp]
+            if (Math.abs(pos - this.#expectScroll) > 1) this.#lastUserScroll = performance.now()
+            this.#expectScroll = pos
+            if (this.#continuous) {
+                this.#checkPrimary()
+                // cuộn thuần (bố cục phía trên không đổi) → ghi nhận vị trí nhìn thấy mới; nếu bố cục vừa đổi
+                // (sự kiện cuộn do trình duyệt kẹp scrollTop) thì để #syncBase xử lý
+                if (this.#view && this.#lastBaseView === this.#view && this.#base === this.#lastBase)
+                    this.#lastVisual = this.#visualTop()
+            }
         })
         this.#container.addEventListener('scroll', debounce(() => {
             if (this.#continuous) this.#ensureNeighbors(true)
@@ -682,9 +697,9 @@ export class Paginator extends HTMLElement {
             this.#view.destroy()
             this.#container.removeChild(this.#view.element)
         }
-        this.#view = new View({
+        const view = this.#view = new View({
             container: this,
-            onExpand: () => this.#scrollToAnchor(this.#anchor),
+            onExpand: () => this.#onViewExpand(view),
         })
         this.#container.append(this.#view.element)
         return this.#view
@@ -776,6 +791,7 @@ export class Paginator extends HTMLElement {
             vertical: this.#vertical,
             rtl: this.#rtl,
         }))
+        this.#updateTail()
         this.#scrollToAnchor(this.#anchor)
         if (this.#continuous) this.#ensureNeighbors(true)
     }
@@ -789,13 +805,80 @@ export class Paginator extends HTMLElement {
             - this.#container.getBoundingClientRect().top + this.#container.scrollTop
     }
     // nội dung phía trên chương hiện tại đổi cao (chèn/bỏ chương trước, ảnh tải xong…) → bù scrollTop để chữ đứng yên
+    // Bù theo vị trí NHÌN THẤY của chương chính chứ không theo scrollTop: khi đang ở đáy nội dung (cuối sách) mà
+    // bỏ chương phía trên, trình duyệt tự kẹp scrollTop về max mới – đã bù sẵn. Cộng thêm (base mới − base cũ) như
+    // trước là bù hai lần: vừa cuộn tới "Lời cảm ơn", 1–2 giây sau (lúc dọn chương xa) bị đẩy ngược lên cả chương.
+    #visualTop() {
+        return this.#view.element.getBoundingClientRect().top - this.#container.getBoundingClientRect().top
+    }
     #syncBase() {
         if (!this.#view) return
         const base = this.#base
-        if (this.#lastBaseView === this.#view && this.#lastBase != null && base !== this.#lastBase)
-            this.#container.scrollTop += base - this.#lastBase
+        if (this.#lastBaseView === this.#view && this.#lastBase != null && this.#lastVisual != null
+            && base !== this.#lastBase) {
+            const d = this.#visualTop() - this.#lastVisual
+            if (Math.abs(d) >= 1) this.#setScroll('scrollTop', this.#container.scrollTop + d)
+        }
         this.#lastBase = this.#base
         this.#lastBaseView = this.#view
+        this.#lastVisual = this.#visualTop()
+        this.#updateTail()
+    }
+    // Chương cuối sách ngắn hơn màn hình (vd. "Lời cảm ơn" 818 px trên iPad 1024 px, sau nó chỉ còn chú thích bị ẩn):
+    // nội dung hết trước khi tiêu đề chạm mép trên nên iOS nảy ngược lại, chương đó cũng không bao giờ thành chương
+    // chính (tiến độ kẹt ~99%). Thêm khoảng trống cuối = cao màn hình − cao chương cuối, như Apple Books.
+    #updateTail() {
+        const t = this.#tail
+        this.#endLoaded = false
+        if (!this.#continuous || !this.#view) {
+            if (t.parentNode) t.remove()
+            return
+        }
+        const views = this.#allViews(), last = views[views.length - 1]
+        let h = 0
+        if (last && this.#adjacentFrom(last.index, 1) == null) {
+            this.#endLoaded = true
+            // cộng dồn từ cuối: bỏ qua các chương gần như trống (chú thích toàn <aside> bị ẩn chỉ còn lề),
+            // dừng ở chương có nội dung thật – để tiêu đề của nó lên được mép trên, không cuộn ra trang trắng
+            let tailContent = 0
+            for (let i = views.length - 1; i >= 0; i--) {
+                const vh = views[i].view.element.getBoundingClientRect().height
+                tailContent += vh
+                if (vh > this.size / 4) break
+            }
+            h = Math.max(0, Math.round(this.size - tailContent))
+        }
+        if (t.parentNode !== this.#container || t.nextSibling) this.#container.append(t)
+        if (t.style.height !== `${h}px`) t.style.height = `${h}px`
+    }
+    // về lại điểm neo nếu nó thuộc chương chính và người dùng không đang cuộn
+    #reanchor() {
+        const view = this.#view, a = this.#anchor
+        if (!view) return false
+        const doc = typeof a === 'number' ? view.document
+            : (a?.startContainer ?? a)?.getRootNode?.() ?? a?.ownerDocument
+        if (doc !== view.document || performance.now() - this.#lastUserScroll <= 300) return false
+        this.#scrollToAnchor(a)
+        return true
+    }
+    // Vai trò của một view (chương chính / chương phụ) đổi khi cuộn qua ranh giới chương, nên quyết định lúc expand
+    // chứ không cố định lúc tạo. Trước đây view chính cũ bị giáng xuống chương phụ (nằm phía trên) vẫn giữ
+    // `scrollToAnchor`: mỗi lần nó đổi cỡ (font/ảnh/ResizeObserver) lại kéo khung nhìn về điểm neo — tức là
+    // vừa cuộn qua tiêu đề chương mới thì bị giật ngược lại, phải vuốt lần nữa mới qua được.
+    #onViewExpand(view) {
+        if (!this.#continuous) {
+            if (view === this.#view) this.#scrollToAnchor(this.#anchor)
+            return
+        }
+        if (view !== this.#view) return this.#syncBase()
+        // chương chính: chỉ về lại điểm neo khi điểm neo thuộc chính chương này và người dùng không đang cuộn
+        // (điểm neo chỉ cập nhật khi cuộn dừng 250 ms – dùng nó giữa lúc vuốt sẽ giật về chỗ cũ)
+        this.#updateTail()
+        if (!this.#reanchor()) this.#syncBase()
+    }
+    #setScroll(prop, value) {
+        this.#container[prop] = value
+        this.#expectScroll = this.#container[prop]
     }
     #allViews() {
         return [{ index: this.#index, view: this.#view }, ...this.#extra]
@@ -820,6 +903,7 @@ export class Paginator extends HTMLElement {
         this.#index = e.index
         this.#lastBase = this.#base
         this.#lastBaseView = this.#view
+        this.#lastVisual = this.#visualTop()
         this.#background.style.background = getBackground(this.#view.document)
         // neo cũ là Range của chương trước – đổi sang vị trí trong chương mới để onExpand không nhảy sai chỗ
         this.#anchor = this.#getVisibleRange() ?? 0
@@ -844,11 +928,21 @@ export class Paginator extends HTMLElement {
     #ensureNeighbors(idle) {
         if (!this.#continuous || !this.#view) return
         const prev = this.#adjacentIndex(-1), next = this.#adjacentIndex(1)
+        // giữ thêm các chương ngắn (thấp hơn màn hình) nối tiếp sau chương kế, để tới cuối sách biết chắc
+        // chương nào là chương cuối và đặt khoảng trống #tail
+        const want = [next]
+        for (let j = next, n = 0; j != null && n < 4; n++) {
+            const e = this.#extra.find(x => x.index === j)
+            if (!e?.view.document || e.view.element.getBoundingClientRect().height >= this.size) break
+            j = this.#adjacentFrom(j, 1)
+            if (j != null) want.push(j)
+        }
         if (idle) for (const e of [...this.#extra])
-            if (e.index !== prev && e.index !== next) this.#removeExtra(e)
-        const has = i => this.#extra.some(e => e.index === i) || this.#loading.has(i)
-        if (next != null && !has(next)) this.#loadExtra(next)
+            if (e.index !== prev && !want.includes(e.index)) this.#removeExtra(e)
+        const has = i => i === this.#index || this.#extra.some(e => e.index === i) || this.#loading.has(i)
+        for (const j of want) if (j != null && !has(j)) this.#loadExtra(j)
         if (idle && prev != null && !has(prev)) this.#loadExtra(prev)
+        this.#updateTail()
     }
     async #loadExtra(index) {
         const gen = this.#gen
@@ -861,7 +955,7 @@ export class Paginator extends HTMLElement {
             if (gen === this.#gen && index !== this.#index) this.sections[index]?.unload?.()
             return
         }
-        const view = new View({ container: this, onExpand: () => this.#syncBase() })
+        const view = new View({ container: this, onExpand: () => this.#onViewExpand(view) })
         const after = this.#allViews().find(x => x.index > index)
         this.#container.insertBefore(view.element, after?.view.element ?? null)
         const entry = { index, view }
@@ -891,6 +985,10 @@ export class Paginator extends HTMLElement {
             },
         }))
         this.#syncBase()
+        // chương vừa nạp có thể là chương ngắn → nạp tiếp chương sau nó; khoảng trống cuối có thể vừa xuất hiện
+        // nên đưa lại về điểm neo (mở sách ngay "Lời cảm ơn": lúc đầu chưa cuộn tới được tiêu đề)
+        this.#ensureNeighbors(false)
+        this.#reanchor()
     }
     get scrolled() {
         return this.getAttribute('flow') === 'scrolled'
@@ -913,6 +1011,9 @@ export class Paginator extends HTMLElement {
     }
     get start() {
         return Math.abs(this.#container[this.scrollProp]) - this.#base
+    }
+    get #scrollRange() {
+        return Math.max(1, this.viewSize - this.size)
     }
     get end() {
         return this.start + this.size
@@ -1034,13 +1135,13 @@ export class Paginator extends HTMLElement {
         if (this.scrolled && this.#vertical) offset = -offset
         if ((reason === 'snap' || smooth) && this.hasAttribute('animated')) return animate(
             element[scrollProp], offset, 300, easeOutQuad,
-            x => element[scrollProp] = x,
+            x => this.#setScroll(scrollProp, x),
         ).then(() => {
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
             this.#afterScroll(reason)
         })
         else {
-            element[scrollProp] = offset
+            this.#setScroll(scrollProp, offset)
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
             this.#afterScroll(reason)
         }
@@ -1067,7 +1168,7 @@ export class Paginator extends HTMLElement {
         }
         // if anchor is a fraction
         if (this.scrolled) {
-            await this.#scrollTo(anchor * this.viewSize, reason)
+            await this.#scrollTo(anchor * this.#scrollRange, reason)
             return
         }
         const { pages } = this
@@ -1093,7 +1194,14 @@ export class Paginator extends HTMLElement {
 
         const index = this.#index
         const detail = { reason, range, index }
-        if (this.scrolled) detail.fraction = Math.max(0, Math.min(1, this.start / this.viewSize))
+        // My Librarian: chế độ cuộn – tính theo quãng cuộn được (viewSize - size) để cuộn tới đáy chương = 100%
+        // (trước đây là start/viewSize: cuộn hết chương cuối chỉ được ~99% nên không bao giờ "đã đọc xong")
+        if (this.scrolled) detail.fraction = Math.max(0, Math.min(1, this.start / this.#scrollRange))
+        // cuộn liền: đã tới đáy và chương cuối sách đã nạp (có #tail) → cả chương cuối đang hiện trên màn hình = 100%
+        if (this.#continuous && this.#endLoaded) {
+            const c = this.#container
+            if (c.scrollTop >= c.scrollHeight - c.clientHeight - 2) detail.fraction = 1
+        }
         else if (this.pages > 0) {
             const { page, pages } = this
             this.#header.style.visibility = page > 1 ? 'visible' : 'hidden'
@@ -1211,7 +1319,10 @@ export class Paginator extends HTMLElement {
         return this.#adjacentIndex(1) == null && this.page >= this.pages - 2
     }
     #adjacentIndex(dir) {
-        for (let index = this.#index + dir; this.#canGoToIndex(index); index += dir)
+        return this.#adjacentFrom(this.#index, dir)
+    }
+    #adjacentFrom(from, dir) {
+        for (let index = from + dir; this.#canGoToIndex(index); index += dir)
             if (this.sections[index]?.linear !== 'no') return index
     }
     async #turnPage(dir, distance) {

@@ -7,7 +7,7 @@ App iPad đọc sách đã đồng bộ từ app Windows qua Wi-Fi nhà. **Khôn
 ## Giới hạn của Apple ID miễn phí
 - App **hết hạn sau 7 ngày** → mở không lên. Cài đè lại (chạy lại script) là xong, **dữ liệu trong app giữ nguyên** miễn Bundle ID không đổi (`vn.hungtrieu.mylibrarian.ipad`, đừng sửa).
 - Tối đa 3 app tự ký cùng lúc trên một thiết bị; 10 App ID mới mỗi 7 ngày.
-- Muốn khỏi ký lại: AltStore/SideStore (tự ký lại qua Wi-Fi) – tuỳ chọn, ngoài phạm vi repo này.
+- Không muốn build lại mỗi 7 ngày / không có iPad cạnh Mac: build bản chưa ký (`--unsigned`) rồi ký ở nhà bằng Sideloadly – xem [Bản chưa ký](#bản-chưa-ký--không-phải-build-lại-mỗi-7-ngày-sideloadly). SideStore (ký lại ngay trên iPad) cũng dùng được file đó.
 
 ## Chuẩn bị một lần (trên Mac)
 1. Cài **Xcode** từ App Store, mở một lần để chấp nhận điều khoản. `xcode-select -p` phải trỏ vào Xcode.app.
@@ -76,6 +76,23 @@ Script cài kiểm trước: bản `.ipa` còn hạn ký không, máy đang cắ
 
 > **Cài lên iPhone?** Xem [IPHONE.md](IPHONE.md) – hướng dẫn riêng, đầy đủ (cùng app, bản iPhone chỉ đọc sách chữ).
 
+## Bản chưa ký – không phải build lại mỗi 7 ngày (Sideloadly)
+Dùng khi không có iPad/iPhone cạnh Mac build và không muốn build lại chỉ vì chữ ký hết hạn. Mac build một `.ipa` **chưa ký**; việc ký (và ký lại mỗi 7 ngày – giới hạn của Apple ID miễn phí, không tránh được) do **Sideloadly** trên máy Windows ở nhà làm. Mac chỉ build lại khi code đổi.
+
+**Trên Mac build:**
+```bash
+./build-ipad.command --unsigned
+```
+Không cần iPad, Team ID hay provisioning profile. Ra `dist/ipad-unsigned/<phiên bản>-…/My-Librarian-<phiên bản>-unsigned.ipa` – một file chung cho iPad và iPhone. Có file `.ipa-share` thì tự chép sang thư mục đồng bộ đó (xem mục trên). Code không đổi thì không build lại. `install-ios.cmd` / `install-ios.command` bỏ qua file `*-unsigned.ipa` (chúng chỉ cài được bản đã ký).
+
+**Ở nhà trên Windows (một lần):** cài Sideloadly (sideloadly.io) và app **Apple Devices** (Microsoft Store) hoặc iTunes. Cắm iPad, mở khoá, bấm Tin cậy.
+
+**Cài / ký lại:** mở Sideloadly → kéo file `.ipa` vào → nhập Apple ID (không cần trùng iCloud trên iPad) → **Start**. Lần đầu: iPad → Cài đặt → Cài đặt chung → VPN & Quản lý thiết bị → tin cậy Apple ID đó. Trong *Advanced options* bật tự làm mới (auto-refresh) để Sideloadly tự ký lại khi máy Windows bật và iPad cùng Wi-Fi; nếu không, cứ 7 ngày bấm lại Start với cùng file.
+
+**Lưu ý:**
+- Luôn dùng **cùng một Apple ID** trong Sideloadly. Apple ID khác với Apple ID đã ký bản cũ (Team ID trong `.ipad-team`) thì Sideloadly phải đổi Bundle ID → app cài thành app **riêng**, dữ liệu (sách, tiến độ đọc) của app cũ không sang. Dùng đúng Apple ID cũ thì cài đè, giữ dữ liệu.
+- Apple ID miễn phí: tối đa 3 app tự ký cùng lúc trên một máy.
+
 ## Đánh dấu trang (iPad và iPhone)
 Trong trình đọc bấm biểu tượng dấu trang (🔖) để đánh dấu / bỏ đánh dấu trang đang đọc; biểu tượng tô màu khi trang đã có dấu. Danh sách: nút mục lục → thẻ **Dấu trang**. Dấu trang giữ lại khi xoá sách khỏi máy rồi gửi lại (như vị trí đọc).
 
@@ -104,7 +121,7 @@ Thư mục **My Librarian → Books** hiện trong app Tệp. (Mở file tại c
 |---|---|
 | "Không thấy máy tính" | Windows đang chạy My Librarian và đã bật kết nối (mục iPad / iPhone)? Cùng Wi-Fi? Tường lửa Windows cho phép app? IP đổi → ghép lại. |
 | iPad không có trong `devicectl list devices` | Mở khoá iPad, cắm cáp (cáp truyền dữ liệu) thử một lần. |
-| `Your team has no devices` / `No profiles for 'vn.hungtrieu.mylibrarian.ipad'` | iPad chưa đăng ký vào team. Script tự làm lần đầu; nếu vẫn lỗi: cắm cáp, mở khoá iPad, kiểm `LIBRARIAN_IPAD_TEAM`, chạy lại. |
+| `Your team has no devices` / `No profiles for 'vn.hungtrieu.mylibrarian.ipad'` | Không có provisioning profile còn hạn (iPad chưa đăng ký, hoặc profile Personal Team đã quá 7 ngày). `--ipa` không tự tạo lại được vì không có thiết bị: cắm cáp (hoặc cùng Wi-Fi), mở khoá iPad, chạy script **không** có `--ipa` một lần; kiểm `LIBRARIAN_IPAD_TEAM`. |
 | `errSecInternalComponent` / ".app chưa được ký hợp lệ" | Chạy script trong Terminal trên Mac (không qua SSH/công cụ khác). Vẫn lỗi: chạy `security set-key-partition-list …` ở mục Chuẩn bị (bước 2), hoặc khi macOS hỏi "codesign muốn dùng khoá" nhập mật khẩu mở máy và bấm **Always Allow**. Không nhớ mật khẩu mở máy: chạy `./scripts/ipad-keychain-setup.sh` một lần – tạo keychain `ipad-signing` với mật khẩu mới, hướng dẫn tạo chứng chỉ Apple Development mới trong Xcode (thu hồi cái cũ), cho codesign dùng khoá không cần hỏi; `ipad-install.sh` tự mở khoá keychain này mỗi lần build. |
 | `cargo: command not found` khi build trong Xcode | Đừng build trong Xcode, dùng script. |
 | `database is locked` | Đang có build khác (Xcode hoặc lần chạy trước). Dừng nó rồi chạy lại. |

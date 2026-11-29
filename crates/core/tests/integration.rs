@@ -898,7 +898,7 @@ fn suspect_confidence_scores_strong_evidence_high_and_weak_low() {
     let other_isbn = mk(&|b| b.isbn = Some("9786040000000".into()));
     assert!(dedupe::pair_confidence(&ia, &other_isbn) < dedupe::AUTO_SUSPECT_CONFIDENCE);
     let (v1, v2) = (mk(&|b| b.volume = Some(1)), mk(&|b| b.volume = Some(2)));
-    assert!(dedupe::pair_confidence(&v1, &v2) < dedupe::AUTO_SUSPECT_CONFIDENCE);
+    assert!(dedupe::pair_confidence(&v1, &v2) < dedupe::MIN_SUSPECT_AUTO);
     // Nhóm bắc cầu: độ tin cậy là cặp yếu nhất.
     assert_eq!(
         dedupe::group_confidence(&[a.clone(), close.clone(), bigger.clone()]),
@@ -936,4 +936,45 @@ fn high_confidence_suspects_cleaned_keeping_suggested_copy() {
     }
     let left: usize = dedupe::suspect_groups(c).unwrap().iter().map(|g| g.members.len()).sum();
     assert_eq!(left, others_in_other_groups, "nhóm dưới ngưỡng không bị đụng tới");
+}
+
+#[test]
+fn manual_suspect_keep_goes_through_persistent_queue() {
+    use librarian_core::suspect_queue::{self, Entry, Next};
+    let e = setup();
+    analyze(&e);
+    let c = &e.lib.conn;
+    let groups = dedupe::suspect_groups(c).unwrap();
+    let g = groups
+        .iter()
+        .find(|g| g.members.iter().any(|b| b.file_name == "Truyen Kieu - ban in.pdf"))
+        .expect("nhóm Truyện Kiều")
+        .clone();
+    // Người dùng chọn giữ bản KHÔNG phải bản đề xuất.
+    let keep = g.members.iter().find(|b| b.id > 0 && b.id != g.keeper_id).unwrap().clone();
+    let drop: Vec<i64> = g.members.iter().filter(|b| b.id > 0 && b.id != keep.id).map(|b| b.id).collect();
+    let before = groups.len();
+    assert_eq!(
+        suspect_queue::enqueue(c, &Entry { keep_id: keep.id, drop_ids: drop.clone(), ghost_ids: vec![] }).unwrap(),
+        1
+    );
+    // Đang chờ xoá: không hiện lại (và không bị tự dọn với bản giữ khác).
+    let now = dedupe::suspect_groups(c).unwrap();
+    assert_eq!(now.len(), before - 1);
+    assert!(!now.iter().any(|x| x.members.iter().any(|b| b.id == keep.id)));
+    // Mở lại (kết nối mới) vẫn còn hàng chờ.
+    let c2 = db::open(&e.lib.home.join("library.db")).unwrap();
+    assert_eq!(suspect_queue::pending(&c2).unwrap(), 1);
+    let batch = suspect_queue::new_batch(&c2).unwrap();
+    let Next::Done(rep) = suspect_queue::process_next(&c2, &e.lib.config, &e.trash, batch, None).unwrap() else {
+        panic!("phải có một nhóm");
+    };
+    assert!(rep.failures.is_empty(), "{:?}", rep.failures);
+    assert_eq!(rep.trashed, drop.len());
+    assert!(Path::new(&keep.path).is_file(), "bản người dùng chọn còn nguyên");
+    for id in &drop {
+        assert_eq!(db::get_book(c, *id).unwrap().unwrap().status, "trashed");
+    }
+    assert!(matches!(suspect_queue::process_next(&c2, &e.lib.config, &e.trash, batch, None).unwrap(), Next::Empty));
+    assert_eq!(suspect_queue::pending(c).unwrap(), 0);
 }

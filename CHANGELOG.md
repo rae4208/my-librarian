@@ -2,6 +2,29 @@
 
 Các thay đổi đáng chú ý của My Librarian, mới nhất ở trên.
 
+## 2026-11-29
+
+### Thêm mới
+
+- **Tự giải nén trong hộp thư đến:** file `.zip` / `.rar` (cả bộ nhiều phần `x.part1.rar`…) / `.7z` được giải nén vào thư mục cùng tên rồi xoá hẳn file nén (file nén lỗi – hỏng, có mật khẩu, thiếu phần – cũng bị xoá); file nén lồng nhau giải tiếp tối đa 3 lớp. Giải vào thư mục tạm rồi mới đổi tên, không để tên trong file nén thoát ra ngoài thư mục đích, thiếu chỗ trống hay ổ lỗi thì giữ file nén để lần sau thử lại. Có bước tiến trình riêng *Giải nén file nén trong hộp thư đến*, huỷ được.
+- **Đóng gói lại EPUB bị bung:** thư mục có `mimetype` + `META-INF/container.xml` được gói lại thành một file `.epub`.
+- **Truyện tranh khi phân loại:** thư mục chỉ gồm `.cbz` / `.cbr`… vào thể loại nhận ra được, không thì vào thư mục truyện tranh có sẵn (tên chứa "truyện tranh" / "manga" / "comic").
+- **Hàng chờ xoá khi duyệt nghi trùng thủ công (DB v8):** bấm *Giữ bản này* chỉ ghi vào hàng chờ, nhóm kế hiện ngay; luồng nền đưa các bản còn lại vào Thùng rác, dồn chung một lô trong *Hoạt động*, và chỉ tính lại số liệu trùng một lần khi hàng chờ hết. Đóng app giữa chừng không mất – lần mở sau xoá tiếp. Nút *Dừng* / *Xoá tiếp* trên thanh công cụ *Nghi trùng*; badge cập nhật tại chỗ.
+- **iPad / iPhone – bản `.ipa` chưa ký:** `./build-ipad.command --unsigned` build một `.ipa` chung cho iPad và iPhone, không cần iPad, Team ID hay provisioning profile; ký và cài (lại mỗi 7 ngày) ở nhà bằng Sideloadly. Xem `docs/IPAD.md` mục *Bản chưa ký*.
+- **Trình đọc:** nút đánh dấu trang chuyển sang mép bên vừa chạm/bấm (nửa trái → góc trái, nửa phải → góc phải).
+
+### Thay đổi
+
+- Ngưỡng tự dọn nghi trùng đặt được từ 40 % (trước là 50 %).
+- Trình đọc: % đã đọc không tính các chương chú thích ở cuối sách (Endnotes, "Chú thích"…) – trước đây sách có phần chú thích dài đọc tới *Lời cảm ơn* mới được ~61 %. Chế độ cuộn: cuộn tới cuối chương cuối là 100 % (sách được đánh dấu "đã đọc").
+- Trình đọc: chạm hai lần không còn phóng to trang (bỏ độ trễ chạm trên iPad / iPhone).
+
+### Sửa lỗi
+
+- Trình đọc (cuộn liền chương trên iPad / iPhone): vừa cuộn qua tiêu đề chương mới thì bị giật ngược về chương trước, phải vuốt lần nữa mới qua được.
+- Trình đọc: cuộn tới chương cuối ngắn hơn màn hình (vd. *Lời cảm ơn*) bị nảy ngược lên, rồi 1–2 giây sau bị đẩy lên hẳn chương trước. Chương cuối giờ cuộn được lên tới mép trên và đứng yên.
+- Trình đọc: lật trang qua chương chú thích trống hiện `Vị trí NaN` và 0 %.
+
 ## 2026-11-18
 
 ### Thêm mới

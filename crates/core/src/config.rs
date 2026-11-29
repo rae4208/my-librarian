@@ -11,7 +11,7 @@ pub const DEFAULT_INBOX: &str = "Chưa phân loại";
 /// bản máy tính còn cấu hình dùng chung với iPad.
 pub const AUTO_SUSPECT_CONFIDENCE: u8 = 85;
 /// Ngưỡng tự dọn nghi trùng thấp nhất cho phép đặt.
-pub const MIN_SUSPECT_AUTO: u8 = 50;
+pub const MIN_SUSPECT_AUTO: u8 = 40;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]

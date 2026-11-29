@@ -51,6 +51,8 @@ pub mod similar;
 #[cfg(feature = "desktop")]
 pub mod subcats;
 #[cfg(feature = "desktop")]
+pub mod suspect_queue;
+#[cfg(feature = "desktop")]
 pub mod sync;
 pub mod sync_client;
 pub mod sync_proto;
@@ -62,6 +64,8 @@ pub mod testdata;
 pub mod trash;
 #[cfg(feature = "desktop")]
 pub mod triage;
+#[cfg(feature = "desktop")]
+pub mod unpack;
 #[cfg(feature = "desktop")]
 pub mod volumes;
 
@@ -76,7 +80,7 @@ use std::path::{Path, PathBuf};
 /// chỉ còn phải làm phần chưa xong.
 #[derive(Debug, Clone, Copy, serde::Serialize)]
 pub struct Step {
-    /// `scan` · `recover` · `triage_read` · `triage` · `triage_clean` · `hash_quick` · `hash_full` · `analyze` · `suspect_hash`.
+    /// `scan` · `recover` · `triage_extract` · `triage_read` · `triage` · `triage_clean` · `hash_quick` · `hash_full` · `analyze` · `suspect_hash`.
     pub phase: &'static str,
     pub done: usize,
     pub total: usize,
