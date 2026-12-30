@@ -269,6 +269,18 @@ impl CoverCache {
         self.dir.join(format!("{:02x}", id & 0xff)).join(format!("{id}-{size:x}-{mtime:x}"))
     }
 
+    /// Ghi đè bìa từ ảnh người dùng đã duyệt (Open Library/Google Books).
+    pub fn put(&self, id: i64, size: i64, mtime: i64, bytes: &[u8]) -> std::io::Result<()> {
+        let base = self.base(id, size, mtime);
+        if let Some(d) = base.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let thumb = thumbnail(bytes).map_err(std::io::Error::other)?;
+        std::fs::write(base.with_extension("jpg"), thumb)?;
+        let _ = std::fs::remove_file(base.with_extension("none"));
+        Ok(())
+    }
+
     /// Trả về JPEG thumbnail, sinh nếu chưa có. `Ok(None)` = sách không có bìa (đã ghi nhớ, không thử lại).
     pub fn get(&self, id: i64, path: &Path, format: Format, size: i64, mtime: i64) -> std::io::Result<Option<Vec<u8>>> {
         let base = self.base(id, size, mtime);
@@ -305,6 +317,19 @@ impl CoverCache {
             }
         }
     }
+}
+
+/// Tải bìa từ URL https (nguồn mở, người dùng đã duyệt) vào cache.
+pub fn download_and_put(home: &Path, id: i64, size: i64, mtime: i64, url: &str) -> crate::error::Result<()> {
+    use std::io::Read;
+    let resp = ureq::get(url)
+        .timeout(std::time::Duration::from_secs(20))
+        .call()
+        .map_err(|e| crate::error::Error::msg(format!("Không tải được bìa: {e}")))?;
+    let mut bytes = Vec::new();
+    resp.into_reader().take(8_000_000).read_to_end(&mut bytes)?;
+    CoverCache::new(home).put(id, size, mtime, &bytes)?;
+    Ok(())
 }
 
 #[cfg(test)]

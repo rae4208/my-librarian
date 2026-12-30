@@ -790,7 +790,8 @@ class Reader {
             this.renderNotes();
           } catch (e) { this.ctx.fail(e); }
         } }, '📌'),
-      h('button', { class: 'r-btn r-mark-del', 'aria-label': 'Sửa ghi chú', onclick: () => this.openNoteEditor(n) }, '✎')));
+      h('button', { class: 'r-btn r-mark-del', 'aria-label': 'Sửa ghi chú', onclick: () => this.openNoteEditor(n) }, '✎'),
+      n.excerpt ? h('button', { class: 'r-btn r-mark-del', 'aria-label': 'Chia sẻ ảnh quote', title: 'Chia sẻ ảnh quote', onclick: () => this.quoteImage(n) }, '🖼') : null));
     this.panel.replaceChildren(this.tocHead('Ghi chú'),
       h('div', { class: 'r-panel-body' },
         h('div', { class: 'pad-s' }, h('button', { class: 'btn', onclick: () => this.openNoteEditor(null, { locator: this.engine.noteLocator?.() ?? this.loc.locator ?? null, excerpt: '' }) }, '✎ Ghi chú trang này')),
@@ -916,6 +917,129 @@ class Reader {
     clearTimeout(this.ttsSleepT);
     try { speechSynthesis.cancel(); } catch { /* không có TTS */ }
     if (this.ttsBtn) this.ttsBtn.textContent = '🔊';
+  }
+
+
+  // ---------------------------------------------------------------- ảnh quote sống ảo
+  /** Tạo ảnh quote từ trích đoạn: 3 mẫu (biển đêm / giấy sáng / tối giản), vuông 1:1 hoặc dọc 4:5,
+   *  lưu PNG / chia sẻ hệ thống / sao chép ảnh + caption. */
+  quoteImage(note) {
+    let template = 'night', ratio = '4:5', showNote = !!note.note, signature = localStorage.getItem('quoteSig') || '';
+    const preview = h('canvas', { style: 'width:min(320px,76vw);border-radius:14px;box-shadow:0 16px 40px rgba(0,0,0,.45)' });
+    const draw = () => this.drawQuote(preview, note, { template, ratio, showNote, signature });
+    const segRow = (opts, get, set) => {
+      const row = h('div', { class: 'row', role: 'radiogroup' },
+        ...opts.map(([v, l]) => h('button', { class: 'btn', 'aria-pressed': String(get() === v),
+          onclick: (e) => { set(v); [...row.children].forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); draw(); } }, l)));
+      return row;
+    };
+    const sigInput = h('input', { type: 'text', placeholder: 'Tên/chữ ký của bạn (tuỳ chọn)', value: signature,
+      style: 'width:100%;box-sizing:border-box;border-radius:10px;border:1px solid rgba(247,236,210,.3);background:rgba(255,255,255,.06);color:inherit;font:inherit;padding:9px',
+      oninput: (e) => { signature = e.target.value; localStorage.setItem('quoteSig', signature); draw(); } });
+    const blob = () => new Promise((res) => preview.toBlob(res, 'image/png'));
+    const caption = () => `“${note.excerpt}”\n— ${this.book.title}${this.book.authors ? ' · ' + this.book.authors : ''}\n#sach #trichdan #docsach`;
+    this.noteBox.replaceChildren(
+      h('b', {}, '🖼 Ảnh quote'),
+      h('div', { style: 'display:flex;justify-content:center' }, preview),
+      segRow([['night', '🌌 Biển đêm'], ['paper', '📜 Giấy sáng'], ['minimal', '◐ Tối giản']], () => template, (v) => { template = v; }),
+      segRow([['1:1', 'Vuông 1:1'], ['4:5', 'Dọc 4:5']], () => ratio, (v) => { ratio = v; }),
+      note.note ? h('label', { style: 'display:flex;gap:8px;align-items:center' },
+        h('input', { type: 'checkbox', checked: showNote, onchange: (e) => { showNote = e.target.checked; draw(); } }), 'Hiện ghi chú của tôi') : null,
+      sigInput,
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', onclick: async () => {
+          const b = await blob();
+          const file = new File([b], 'quote.png', { type: 'image/png' });
+          if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], text: caption() }).catch(() => {});
+          else {
+            const a = h('a', { href: URL.createObjectURL(b), download: 'quote.png' });
+            document.body.append(a); a.click(); a.remove();
+            this.ctx.toast('Đã lưu ảnh quote PNG.');
+          }
+        } }, '📤 Chia sẻ / Lưu PNG'),
+        h('button', { class: 'btn', onclick: async () => {
+          try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': await blob() })]); this.ctx.toast('Đã sao chép ảnh.'); }
+          catch { this.ctx.toast('Máy này không sao chép ảnh được — dùng Lưu PNG nhé.'); }
+        } }, 'Sao chép ảnh'),
+        h('button', { class: 'btn', onclick: async () => { await navigator.clipboard.writeText(caption()); this.ctx.toast('Đã sao chép caption.'); } }, 'Sao chép caption'),
+        h('button', { class: 'btn primary', onclick: () => { this.noteBox.hidden = true; } }, 'Đóng')));
+    this.noteBox.hidden = false;
+    draw();
+  }
+
+  drawQuote(canvas, note, { template, ratio, showNote, signature }) {
+    const W = 1080, H = ratio === '1:1' ? 1080 : 1350;
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    const night = template === 'night', paper = template === 'paper';
+    if (night) {
+      const g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, '#0d2745'); g.addColorStop(0.62, '#071426'); g.addColorStop(1, '#040d1a');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      // Sao + vệt vàng ngân hạnh
+      let seed = 42;
+      const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+      for (let i = 0; i < 220; i++) {
+        ctx.globalAlpha = 0.25 + rnd() * 0.75;
+        ctx.fillStyle = rnd() > 0.85 ? '#f0c96a' : '#ffffff';
+        ctx.beginPath(); ctx.arc(rnd() * W, rnd() * H * 0.82, rnd() * 2.2 + 0.6, 0, 7); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = 'rgba(232,182,76,.75)'; ctx.lineWidth = 3;
+      ctx.strokeRect(46, 46, W - 92, H - 92);
+    } else if (paper) {
+      ctx.fillStyle = '#f8f1e3'; ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = '#c9a45c'; ctx.lineWidth = 3; ctx.strokeRect(46, 46, W - 92, H - 92);
+    } else {
+      ctx.fillStyle = '#111318'; ctx.fillRect(0, 0, W, H);
+    }
+    const fg = paper ? '#4f3f2f' : '#f7ecd2';
+    const accent = paper ? '#a86e00' : '#e8b64c';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = accent;
+    ctx.font = '120px Georgia, serif';
+    ctx.fillText('“', W / 2, 210);
+    // Trích đoạn: tự co chữ tới khi vừa khung.
+    const text = note.excerpt.trim();
+    let size = 58, lines = [];
+    const wrap = (font) => {
+      ctx.font = font;
+      const words = text.split(/\s+/), out = [];
+      let line = '';
+      for (const w of words) {
+        const t = line ? line + ' ' + w : w;
+        if (ctx.measureText(t).width > W - 240 && line) { out.push(line); line = w; } else line = t;
+      }
+      if (line) out.push(line);
+      return out;
+    };
+    while (size > 26) {
+      lines = wrap(`italic ${size}px Georgia, "Times New Roman", serif`);
+      if (lines.length * size * 1.45 < H * 0.52) break;
+      size -= 4;
+    }
+    ctx.fillStyle = fg;
+    ctx.font = `italic ${size}px Georgia, "Times New Roman", serif`;
+    let y = H * 0.30;
+    for (const line of lines) { ctx.fillText(line, W / 2, y); y += size * 1.45; }
+    y += 26;
+    ctx.fillStyle = accent;
+    ctx.fillRect(W / 2 - 60, y, 120, 3);
+    y += 64;
+    ctx.fillStyle = fg;
+    ctx.font = '600 40px Georgia, serif';
+    ctx.fillText(this.book.title, W / 2, y);
+    if (this.book.authors) { y += 52; ctx.font = '34px Georgia, serif'; ctx.globalAlpha = 0.85; ctx.fillText(this.book.authors, W / 2, y); ctx.globalAlpha = 1; }
+    if (showNote && note.note) {
+      y += 74; ctx.font = 'italic 34px Georgia, serif'; ctx.fillStyle = accent;
+      const nl = wrap('italic 34px Georgia, serif');
+      // wrap() dùng text trích đoạn; ghi chú ngắn nên vẽ trực tiếp, cắt nếu dài.
+      ctx.fillText(note.note.length > 90 ? note.note.slice(0, 90) + '…' : note.note, W / 2, y);
+    }
+    if (signature) {
+      ctx.font = 'italic 36px Georgia, serif'; ctx.fillStyle = accent;
+      ctx.fillText('— ' + signature, W / 2, H - 96);
+    }
   }
 
   // ---------------------------------------------------------------- đóng

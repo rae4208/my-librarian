@@ -613,6 +613,22 @@ async fn search_library(
     .await
 }
 
+/// Lưu bìa người dùng đã duyệt từ URL nguồn mở; chỉ ghi cache bìa, không sửa file sách.
+#[tauri::command]
+async fn save_cover_from_url(state: State<'_, AppState>, id: i64, url: String) -> CmdResult<()> {
+    if !url.starts_with("https://") {
+        return Err("Chỉ nhận link https".into());
+    }
+    let home = state.home.clone();
+    with_lib(&state.lib, move |lib| {
+        let b = db::get_book(&lib.conn, id)?
+            .ok_or_else(|| librarian_core::Error::msg("Không có sách này"))?;
+        librarian_core::covers::download_and_put(&home, id, b.size, b.mtime, &url)?;
+        Ok(())
+    })
+    .await
+}
+
 /// Đường dẫn file được truyền lúc khởi động (nếu có), lấy một lần.
 #[tauri::command]
 fn take_open_request(state: State<'_, AppState>) -> Option<String> {
@@ -2359,6 +2375,7 @@ fn main() {
             stat_tick,
             stat_summary,
             search_library,
+            save_cover_from_url,
             take_open_request,
             open_path,
             toggle_fullscreen,

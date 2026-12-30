@@ -906,6 +906,7 @@ function itemMenu(x, y, it) {
     ...sendItems(n),
     it.on_ipad ? { label: 'Có trên thiết bị nào?', run: () => showBookDevices(it) } : null,
     (it.format === 'pdf' || it.formats?.includes('pdf')) ? { label: 'Chuyển sang EPUB', run: () => convertPdf(it) } : null,
+    it.id > 0 ? { label: 'Lấy bìa + thông tin…', run: () => fetchCover(it) } : null,
     { label: 'Đánh dấu đã đọc', run: () => markRead('read') },
     { label: 'Đánh dấu chưa đọc', run: () => markRead('unread') },
     notWorthItem(n, false),
@@ -1069,6 +1070,37 @@ async function showStats() {
             h('div', { class: 'small muted' }, day.slice(8) + '/' + day.slice(5, 7))))),
         h('p', { class: 'muted small' }, 'Số liệu gộp điện thoại + máy tính khi đồng bộ.')) });
   } catch (e) { fail(e); }
+}
+
+/** Tìm bìa ở nguồn mở (Open Library, Google Books), Rae duyệt rồi mới ghi cache bìa. */
+async function fetchCover(it) {
+  toast('Đang tìm bìa…');
+  const q = encodeURIComponent(it.title + ' ' + (it.authors || ''));
+  const cands = [];
+  try {
+    const j = await (await fetch(`https://openlibrary.org/search.json?q=${q}&limit=6&fields=title,author_name,cover_i`)).json();
+    for (const d of j.docs || []) if (d.cover_i) cands.push({ label: `${d.title} — ${(d.author_name || []).join(', ')} (Open Library)`, url: `https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg` });
+  } catch { /* thử nguồn sau */ }
+  try {
+    const j = await (await fetch(`https://www.googleapis.com/books/v1/volumes?q=${q}&maxResults=6`)).json();
+    for (const v of j.items || []) {
+      const img = v.volumeInfo?.imageLinks?.thumbnail;
+      if (img) cands.push({ label: `${v.volumeInfo.title} — ${(v.volumeInfo.authors || []).join(', ')} (Google Books)`, url: img.replace('http://', 'https://').replace('&zoom=1', '&zoom=2') });
+    }
+  } catch { /* hết nguồn */ }
+  if (!cands.length) return toast('Không tìm thấy bìa cho cuốn này ở Open Library/Google Books.', { error: true });
+  const grid = h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px;max-height:56vh;overflow:auto' },
+    ...cands.slice(0, 8).map((c) => h('button', { class: 'btn', style: 'padding:8px;text-align:center', onclick: async () => {
+      try {
+        await call('save_cover_from_url', { id: it.id, url: c.url });
+        toast('Đã lưu bìa mới.');
+        document.querySelector('#modal-root')?.replaceChildren();
+        await refreshOverview().catch(fail); render();
+      } catch (e) { fail(e); }
+    } }, h('img', { src: c.url, alt: '', style: 'width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px' }), h('div', { class: 'small' }, c.label))));
+  modal({ title: 'Chọn bìa cho “' + it.title + '”', ok: 'Đóng', cancel: null,
+    content: h('div', { style: 'margin-bottom:16px;min-width:min(640px,84vw)' },
+      h('p', { class: 'muted small' }, 'Bấm vào bìa để dùng. Chỉ ghi vào bộ nhớ đệm bìa của app, không sửa file sách, không tự thay bìa đang có khi bạn chưa chọn.'), grid) });
 }
 
 async function showBookDevices(it) {
