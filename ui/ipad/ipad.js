@@ -227,6 +227,7 @@ async function refresh() {
     } else {
       [S.items, S.reading, S.nwCount] = await Promise.all([call('lib_list', { q: S.q, sort: S.sort, notWorth: S.tab === 'not_worth' }),
         S.q ? [] : call('lib_continue', { limit: 12 }), call('lib_not_worth_count').catch(() => 0)]);
+      if (ANDROID) S.sync.st = await call('sync_state').catch(() => S.sync.st);
       if (S.tab === 'not_worth' && !S.nwCount && !S.q) { S.tab = 'all'; return refresh(); }
     }
     S.usage = await call('lib_usage');
@@ -237,22 +238,58 @@ async function refresh() {
 
 /** Tiêu đề trang nằm trong nội dung (cuộn theo), chừa vùng giờ/pin phía trên. */
 function pageTitle() {
-  return h('h1', { class: 'ptitle' }, S.view.name === 'sync' ? 'Đồng bộ' : S.view.name === 'series' ? S.view.series : 'Thư viện');
+  const title = S.view.name === 'sync' ? 'Đồng bộ' : S.view.name === 'series' ? S.view.series : 'Thư viện';
+  if (!ANDROID || S.view.name !== 'library') return h('h1', { class: 'ptitle' }, title);
+  const st = S.sync.st;
+  const status = S.sync.prog ? 'Đang đồng bộ…' : st?.paired ? `Đã ghép · ${st.pc_name || 'máy tính'}` : st ? 'Chưa ghép nối' : 'Đồng bộ';
+  return h('header', { class: 'android-head' },
+    h('div', {}, h('h1', { class: 'ptitle' }, title), h('p', { class: 'android-sub' }, 'Sách chữ trên điện thoại')),
+    h('button', { class: 'sync-pill', onclick: () => go({ name: 'sync' }), 'aria-label': 'Mở đồng bộ' }, h('span', { class: 'sync-dot' + (st?.paired ? ' on' : '') }), status));
+}
+
+function searchBox() {
+  const input = h('input', { type: 'search', class: 'search', placeholder: PHONE ? 'Tìm tên, tác giả' : 'Tìm tên, tác giả, bộ truyện', value: S.q, 'aria-label': 'Tìm sách',
+    oninput: debounce((e) => { S.q = e.target.value; refresh(); }, 150) });
+  const glass = h('span', { class: 'glass', 'aria-hidden': 'true' });
+  glass.innerHTML = SEARCH_ICON;
+  return h('label', { class: 'searchbox' }, glass, input);
+}
+
+function continueHero() {
+  const b = S.reading[0];
+  if (!ANDROID || !b || S.q || S.tab === 'not_worth') return null;
+  return h('section', { class: 'continue-hero', 'aria-label': 'Đọc tiếp' },
+    h('div', { class: 'hero-cover' }, cover(b), bar(b.progress)),
+    h('div', { class: 'hero-main' },
+      h('div', { class: 'hero-kicker' }, 'Đọc tiếp'),
+      h('h2', {}, b.title),
+      h('p', {}, b.authors || b.format.toUpperCase()),
+      h('div', { class: 'hero-progress' }, h('span', {}, h('i', { style: `width:${pct(b.progress)}` })), h('b', {}, pct(b.progress)))),
+    h('button', { class: 'cta hero-cta', onclick: () => read(b.id) }, 'Đọc tiếp'));
 }
 
 /** Thanh công cụ cố định ở đáy màn hình, nằm trên thanh Home – không bị giờ/Wi-Fi/pin che. */
 function toolbar() {
   const back = S.view.name === 'series' || S.view.name === 'sync';
-  const input = h('input', { type: 'search', class: 'search', placeholder: PHONE ? 'Tìm tên, tác giả' : 'Tìm tên, tác giả, bộ truyện', value: S.q, 'aria-label': 'Tìm sách',
-    oninput: debounce((e) => { S.q = e.target.value; refresh(); }, 150) });
-  const glass = h('span', { class: 'glass', 'aria-hidden': 'true' });
-  glass.innerHTML = SEARCH_ICON;
-  const search = h('label', { class: 'searchbox' }, glass, input);
   const tool = (icon, label, onclick, dot, on = false) => h('button', { class: 'icon' + (on ? ' on' : ''), onclick, 'aria-label': label },
     dot, h('span', { class: 'ic', 'aria-hidden': 'true' }, icon), h('span', { class: 'lb' }, label));
+  if (ANDROID) {
+    const pick = (tab) => {
+      const reload = S.tab === 'not_worth' || S.view.name !== 'library';
+      S.tab = tab; S.view = { name: 'library' }; scrollTo(0, 0);
+      if (reload) refresh(); else render();
+    };
+    const cur = S.view.name === 'library' ? curTab() : null;
+    return h('nav', { class: 'top android-nav', 'aria-label': 'Điều hướng chính' },
+      back ? h('button', { class: 'back android-back', onclick: () => go({ name: 'library' }) }, h('span', { class: 'ic', 'aria-hidden': 'true' }, '‹'), h('span', { class: 'lb' }, 'Thư viện')) : null,
+      tool('▦', 'Thư viện', () => pick('all'), null, cur === 'all'),
+      tool('◐', 'Đang đọc', () => pick('reading'), null, cur === 'reading'),
+      tool('⇅', 'Đồng bộ', () => go({ name: 'sync' }), S.sync.prog ? h('span', { class: 'dot busy' }) : null, S.view.name === 'sync'),
+      tool('▤', 'Dung lượng', storageSheet, S.usage?.low_space ? h('span', { class: 'dot' }) : null));
+  }
   return h('nav', { class: 'top' },
     back ? h('button', { class: 'back', onclick: () => go({ name: 'library' }) }, h('span', { class: 'ic', 'aria-hidden': 'true' }, '‹'), h('span', { class: 'lb' }, 'Thư viện')) : h('span'),
-    back ? h('span') : search,
+    back ? h('span') : searchBox(),
     h('div', { class: 'tools' },
       tool('⇅', 'Đồng bộ', () => go({ name: 'sync' }), S.sync.prog ? h('span', { class: 'dot busy' }) : null, S.view.name === 'sync'),
       tool('▤', 'Dung lượng', storageSheet, S.usage?.low_space ? h('span', { class: 'dot' }) : null)));
@@ -300,14 +337,18 @@ function render() {
         h('span', { class: 'dim' }, `${S.vols.length} tập · ${S.vols.filter((b) => b.read_status === 'read').length} đã đọc`), h('span', { class: 'grow' }), layoutToggle()),
       itemsView(S.vols, { showVol: true }));
   } else if (!S.items.length && !S.nwCount) {
-    body = h('main', {}, empty());
+    body = h('main', {}, ANDROID ? searchBox() : null, empty());
   } else {
     // Đang đọc là một tab cạnh Tất cả (không còn dải bìa riêng): gọn hơn và theo đúng kiểu lưới / danh sách đang chọn.
     const tab = curTab();
     const list = tab === 'reading' ? S.reading : S.items;
     const none = h('p', { class: 'dim' }, S.q ? `Không có kết quả cho “${S.q}”.` : 'Mọi sách trên máy này đều đã bị đánh dấu không đáng đọc.');
     body = h('main', {},
-      h('section', {}, h('div', { class: 'sec-head' }, S.q && tab !== 'not_worth' ? h('h2', {}, 'Kết quả') : tabBar(), h('div', { class: 'sec-tools' }, tab !== 'reading' ? sortBar() : null, layoutToggle())),
+      ANDROID ? searchBox() : null,
+      continueHero(),
+      h('section', {}, h('div', { class: 'sec-head' },
+          S.q && tab !== 'not_worth' ? h('h2', {}, 'Kết quả') : ANDROID && tab !== 'not_worth' ? h('h2', {}, tab === 'reading' ? 'Đang đọc' : 'Tất cả sách') : tabBar(),
+          h('div', { class: 'sec-tools' }, tab !== 'reading' ? sortBar() : null, layoutToggle())),
         tab === 'not_worth' ? h('p', { class: 'dim nw-hint' }, 'Không hiện trong thư viện. Nhấn giữ một cuốn → “Đáng đọc” để đưa lại.') : null,
         list.length ? itemsView(list) : none));
   }
@@ -364,6 +405,44 @@ async function pairWith(args) {
   refresh().then(autoSync);
 }
 
+
+// ------------------------------------------------------------------ tự cập nhật (GitHub Releases)
+const UPD = { busy: false, msg: null, info: null };
+async function checkUpdate() {
+  UPD.busy = true; UPD.msg = 'Đang kiểm tra bản mới…'; render();
+  try {
+    const u = await call('check_update');
+    UPD.info = u;
+    UPD.msg = u.available
+      ? `Có bản mới ${u.latest} (đang dùng ${u.current})${u.asset_size ? ` · ${fmtBytes(u.asset_size)}` : ''}.`
+      : `Đang dùng bản mới nhất (${u.current}).`;
+  } catch (e) {
+    UPD.info = null;
+    UPD.msg = String(e);
+  }
+  UPD.busy = false; render();
+}
+async function installUpdate() {
+  if (!UPD.info?.asset_url) return;
+  UPD.busy = true; UPD.msg = 'Đang tải bản mới…'; render();
+  try {
+    const r = await call('install_update', { url: UPD.info.asset_url });
+    UPD.msg = r === 'permission'
+      ? 'Đã mở màn hình cấp quyền cài app. Cấp quyền xong quay lại bấm Cập nhật lại.'
+      : r === 'ok' ? 'Đã mở trình cài đặt — bấm Cài đặt để cập nhật, sách và vị trí đọc giữ nguyên.' : String(r);
+  } catch (e) {
+    UPD.msg = String(e);
+  }
+  UPD.busy = false; render();
+}
+function updateBox() {
+  return h('div', { class: 'card2' }, h('b', {}, 'Cập nhật app'),
+    UPD.msg ? h('p', { class: 'dim' }, UPD.msg) : h('p', { class: 'dim' }, 'Kiểm tra bản mới trên GitHub, không cần tải file thủ công.'),
+    UPD.info?.available && UPD.info.asset_url
+      ? h('button', { class: 'cta', disabled: UPD.busy, onclick: installUpdate }, UPD.busy ? 'Đang tải…' : `Cập nhật lên ${UPD.info.latest}`)
+      : h('button', { class: 'act', disabled: UPD.busy, onclick: checkUpdate }, UPD.busy ? 'Đang kiểm tra…' : 'Kiểm tra cập nhật'));
+}
+
 function syncView() {
   const st = SY.st;
   if (!st?.paired) {
@@ -374,10 +453,11 @@ function syncView() {
     return h('main', { class: 'syncv' },
       h('h2', {}, 'Kết nối với máy tính'),
       h('label', { class: 'dim' }, 'Tên máy này (hiện trên máy tính)'), devName,
-      h('p', { class: 'dim' }, 'Trên máy tính Windows mở My Librarian → iPad / iPhone → Bật kết nối, rồi quét mã QR hiện ở đó. Hai máy cần cùng mạng Wi-Fi.'),
+      h('p', { class: 'dim' }, 'Trên máy tính Windows mở My Librarian → iPad / iPhone / Android → Bật kết nối, rồi quét mã QR hiện ở đó. Hai máy cần cùng mạng Wi-Fi.'),
       h('button', { class: 'cta', disabled: SY.busy, onclick: scanQr }, SY.busy ? 'Đang kết nối…' : 'Quét mã QR'),
       h('details', {}, h('summary', {}, 'Nhập tay'), addr, code,
-        h('button', { class: 'act', onclick: () => pairWith({ addr: addr.value, code: code.value }) }, 'Ghép nối')));
+        h('button', { class: 'act', onclick: () => pairWith({ addr: addr.value, code: code.value }) }, 'Ghép nối')),
+      updateBox());
   }
   const c = SY.check, p = SY.prog;
   let card;
@@ -403,6 +483,7 @@ function syncView() {
     SY.msg ? h('p', { class: SY.msg.bad ? 'alert' : 'okmsg' }, SY.msg.text) : null, card,
     h('label', { class: 'switch' }, h('span', {}, 'Tự đồng bộ khi mở app'),
       h('input', { type: 'checkbox', checked: st.auto_sync, onchange: async (e) => { await call('sync_set_auto', { on: e.target.checked }); st.auto_sync = e.target.checked; } })),
+    updateBox(),
     h('button', { class: 'act danger', onclick: async () => { if (confirm(`Bỏ ghép nối với ${st.pc_name}? Sách đã tải vẫn giữ nguyên.`)) { await call('sync_unpair'); SY.check = null; refresh(); } } }, 'Bỏ ghép nối'));
 }
 

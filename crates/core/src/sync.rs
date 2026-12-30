@@ -363,13 +363,17 @@ fn unique_name(conn: &Connection, base: &str, except: Option<i64>) -> Result<Str
 
 fn add_device(conn: &Connection, name: &str, kind: &str) -> Result<String> {
     let token = to_hex(&random_bytes::<32>());
-    let kind = if kind == "iphone" { "iphone" } else { "ipad" };
+    let kind = match kind {
+        "iphone" => "iphone",
+        "android" => "android",
+        _ => "ipad",
+    };
     let base = name.trim();
     let base = if base.is_empty() {
-        if kind == "iphone" {
-            "iPhone"
-        } else {
-            "iPad"
+        match kind {
+            "iphone" => "iPhone",
+            "android" => "Android",
+            _ => "iPad",
         }
     } else {
         base
@@ -884,14 +888,18 @@ mod tests {
         add_book(&e, 2, "b.cbr", b"bbb");
         add_book(&e, 3, "c.djvu", b"ccc");
         add_book(&e, 4, "d.pdf", b"ddd");
+        add_book(&e, 5, "e.cbz", b"eee");
         let conn = db::open(&e.home.join("library.db")).unwrap();
-        let (pad, phone) = (dev(&conn, "", "ipad"), dev(&conn, "", "iphone"));
+        let (pad, phone, droid) = (dev(&conn, "", "ipad"), dev(&conn, "", "iphone"), dev(&conn, "", "android"));
         assert!(queue_add(&conn, &[1], &[]).is_err());
-        let r = queue_add(&conn, &[1, 2, 3, 4, 99], &[pad, phone]).unwrap();
-        // epub → cả hai; pdf → chỉ iPad; cbr/djvu bỏ; 99 không có.
-        assert_eq!((r.added, r.books, r.skipped_unsupported, r.skipped_device, r.skipped_missing), (3, 2, 2, 1, 1));
-        assert_eq!(queue_list(&conn, pad).unwrap().len(), 2);
+        let r = queue_add(&conn, &[1, 2, 3, 4, 5, 99], &[pad, phone, droid]).unwrap();
+        // epub → cả ba; pdf/cbz → iPad + Android (không iPhone); cbr/djvu bỏ; 99 không có.
+        assert_eq!((r.added, r.books, r.skipped_unsupported, r.skipped_device, r.skipped_missing), (7, 3, 2, 2, 1));
+        assert_eq!(queue_list(&conn, pad).unwrap().len(), 3);
         assert_eq!(queue_list(&conn, phone).unwrap().iter().map(|i| i.id).collect::<Vec<_>>(), vec![1]);
+        let mut droid_ids: Vec<i64> = queue_list(&conn, droid).unwrap().iter().map(|i| i.id).collect();
+        droid_ids.sort_unstable();
+        assert_eq!(droid_ids, vec![1, 4, 5]);
         // Gửi xong cho iPad không ảnh hưởng hàng chờ iPhone.
         conn.execute("UPDATE outbox SET sent_at = 5 WHERE device_id = ?1", [pad]).unwrap();
         assert!(queue_list(&conn, pad).unwrap().is_empty());
@@ -900,7 +908,7 @@ mod tests {
         assert_eq!(queue_list(&conn, pad).unwrap().len(), 1);
         assert_eq!(queue_remove(&conn, &[1], Some(pad)).unwrap(), 1);
         assert_eq!(queue_list(&conn, phone).unwrap().len(), 1);
-        assert_eq!(queue_remove(&conn, &[1], None).unwrap(), 1);
+        assert_eq!(queue_remove(&conn, &[1], None).unwrap(), 2); // iPhone + Android
         // Gỡ thiết bị thì hàng chờ của nó đi theo.
         queue_add(&conn, &[1], &[phone]).unwrap();
         remove_device(&conn, phone).unwrap();

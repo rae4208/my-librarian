@@ -202,13 +202,18 @@ fn machine() -> String {
     String::new()
 }
 
-/// iPhone và điện thoại Android: chỉ đọc sách chữ (không PDF, không truyện tranh), giao diện một tay.
+/// iPhone và điện thoại Android dùng giao diện một tay. Chỉ iPhone bị giới hạn sách chữ;
+/// Android đọc được cả PDF/truyện tranh như iPad.
 fn is_phone() -> bool {
     cfg!(target_os = "android") || machine().starts_with("iPhone") || std::env::var("LIBRARIAN_PHONE").is_ok()
 }
 
+fn is_iphone() -> bool {
+    !cfg!(target_os = "android") && is_phone()
+}
+
 fn only_filter() -> Option<fn(&str) -> bool> {
-    is_phone().then_some(ipad_lib::is_text_format as fn(&str) -> bool)
+    is_iphone().then_some(ipad_lib::is_text_format as fn(&str) -> bool)
 }
 
 #[derive(Serialize)]
@@ -233,10 +238,12 @@ fn device_info() -> DeviceInfo {
     DeviceInfo { kind, phone, name, machine: machine() }
 }
 
-/// Loại máy gửi cho máy tính khi ghép nối. Giao thức chỉ có `ipad` | `iphone`; `iphone` nghĩa là "điện thoại,
-/// chỉ nhận sách chữ" nên điện thoại Android cũng gửi `iphone` (app Windows không cần đổi).
+/// Loại máy gửi cho máy tính khi ghép nối: `android` nhận cả PDF/truyện tranh như `ipad`;
+/// chỉ `iphone` bị giới hạn sách chữ.
 fn wire_kind() -> &'static str {
-    if is_phone() {
+    if cfg!(target_os = "android") {
+        "android"
+    } else if is_phone() {
         "iphone"
     } else {
         "ipad"
@@ -618,6 +625,79 @@ fn handle_book(lib: &Lib, req: &tauri::http::Request<Vec<u8>>) -> Resp {
     }
 }
 
+
+// ------------------------------------------------------------------ tự cập nhật (GitHub Releases)
+
+#[tauri::command]
+async fn check_update() -> CmdResult<librarian_core::update::UpdateInfo> {
+    tauri::async_runtime::spawn_blocking(|| librarian_core::update::check(".apk"))
+        .await
+        .map_err(err)?
+        .map_err(err)
+}
+
+/// Tải APK bản mới về vùng dữ liệu app rồi mở trình cài đặt hệ thống (Android).
+/// Trả "ok" khi đã mở trình cài, "permission" khi cần cấp quyền cài app trước.
+#[tauri::command]
+async fn install_update(lib: State<'_, Lib>, url: String) -> CmdResult<String> {
+    let dest = lib.data_dir.join("my-librarian-update.apk");
+    let dl = dest.clone();
+    tauri::async_runtime::spawn_blocking(move || librarian_core::update::download(&url, &dl))
+        .await
+        .map_err(err)?
+        .map_err(err)?;
+    #[cfg(target_os = "android")]
+    {
+        android_install_apk(&dest)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = dest;
+        Err("Cập nhật tự động chỉ hỗ trợ Android".into())
+    }
+}
+
+/// Gọi `MainActivity.installApk(path)` qua JNI: Kotlin lo FileProvider + intent cài đặt
+/// + xin quyền cài app (REQUEST_INSTALL_PACKAGES).
+#[cfg(target_os = "android")]
+fn android_install_apk(path: &Path) -> CmdResult<String> {
+    let ctx = ndk_context::android_context();
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(err)?;
+    let mut env = vm.attach_current_thread().map_err(err)?;
+    // Class của app không nằm trong system classloader: lấy classloader của Activity.
+    let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
+    let activity_class = env.get_object_class(&activity).map_err(err)?;
+    let loader = env
+        .call_method(&activity_class, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+        .map_err(err)?
+        .l()
+        .map_err(err)?;
+    let class_name = env.new_string("vn.hungtrieu.mylibrarian.android.MainActivity").map_err(err)?;
+    let main_class = env
+        .call_method(
+            &loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[jni::objects::JValue::Object(&class_name)],
+        )
+        .map_err(err)?
+        .l()
+        .map_err(err)?;
+    let jpath = env.new_string(path.to_string_lossy().as_ref()).map_err(err)?;
+    let out = env
+        .call_static_method(
+            jni::objects::JClass::from(main_class),
+            "installApk",
+            "(Ljava/lang/String;)Ljava/lang/String;",
+            &[jni::objects::JValue::Object(&jpath)],
+        )
+        .map_err(err)?
+        .l()
+        .map_err(err)?;
+    let text: String = env.get_string(&jni::objects::JString::from(out)).map_err(err)?.into();
+    Ok(text)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let b = tauri::Builder::default();
@@ -689,7 +769,9 @@ pub fn run() {
         sync_set_auto,
         sync_check,
         sync_run,
-        sync_cancel
+        sync_cancel,
+        check_update,
+        install_update
     ])
     .run(tauri::generate_context!())
     .expect("lỗi khi chạy My Librarian iPad");

@@ -56,6 +56,7 @@ pub mod suspect_queue;
 pub mod sync;
 pub mod sync_client;
 pub mod sync_proto;
+pub mod update;
 #[cfg(feature = "desktop")]
 pub mod tagmap;
 #[cfg(feature = "desktop")]

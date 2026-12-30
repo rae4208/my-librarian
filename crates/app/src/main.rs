@@ -2040,6 +2040,56 @@ fn webview_data_dir(home: &Path) -> Option<PathBuf> {
     Some(dir)
 }
 
+// ------------------------------------------------------------------ tự cập nhật (GitHub Releases)
+
+#[tauri::command]
+async fn check_update() -> CmdResult<librarian_core::update::UpdateInfo> {
+    tauri::async_runtime::spawn_blocking(|| librarian_core::update::check("-windows.exe"))
+        .await
+        .map_err(err)?
+        .map_err(err)
+}
+
+/// Tải bản mới, viết script chờ app tắt rồi chép đè file exe hiện tại và mở lại.
+#[tauri::command]
+async fn install_update(app: AppHandle, url: String) -> CmdResult<()> {
+    let exe = std::env::current_exe().map_err(err)?;
+    let dir = exe.parent().ok_or("Không tìm thấy thư mục của app")?.to_path_buf();
+    let new_exe = dir.join("my-librarian-update.exe");
+    let dl = new_exe.clone();
+    tauri::async_runtime::spawn_blocking(move || librarian_core::update::download(&url, &dl))
+        .await
+        .map_err(err)?
+        .map_err(err)?;
+    // Script .bat: chờ tiến trình hiện tại thoát (copy sẽ lỗi khi file đang chạy nên thử lại),
+    // chép đè, mở bản mới, tự xoá.
+    let bat = dir.join("my-librarian-update.bat");
+    let script = format!(
+        "@echo off\r\n:retry\r\nping -n 2 127.0.0.1 >nul\r\ncopy /y \"{}\" \"{}\" >nul 2>&1\r\nif errorlevel 1 goto retry\r\ndel \"{}\"\r\nstart \"\" \"{}\"\r\ndel \"%~f0\"\r\n",
+        new_exe.display(),
+        exe.display(),
+        new_exe.display(),
+        exe.display()
+    );
+    std::fs::write(&bat, script).map_err(err)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd")
+            .args(["/c", &bat.to_string_lossy()])
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .spawn()
+            .map_err(err)?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = &bat;
+        return Err("Cập nhật tự động chỉ hỗ trợ bản Windows".into());
+    }
+    app.exit(0);
+    Ok(())
+}
+
 fn main() {
     let home = config::default_home();
     let moved = config::migrate_legacy_home(&home);
@@ -2226,7 +2276,9 @@ fn main() {
             ipad_devices,
             ipad_rename_device,
             ipad_device_books,
-            book_devices
+            book_devices,
+            check_update,
+            install_update
         ])
         .run(tauri::generate_context!())
         .expect("không khởi động được ứng dụng");

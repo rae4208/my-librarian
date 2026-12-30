@@ -158,11 +158,11 @@ function renderNav() {
     navItem('Phân loại', '⇢', { name: 'classify' }, null, st?.inbox_books || null),
     navItem('Phân loại Khác', '⇉', { name: 'otherclassify' }, (ov.categories.find((c) => fold(c.name) === fold('Khác'))?.books) || null),
     navItem('Tag → thể loại', '#', { name: 'tags' }, (ov.config.tag_map || []).length || null),
-    ov.facets.on_ipad ? navItem('Có trên iPad/iPhone', '▭', { name: 'library', scope: 'ipad' }, ov.facets.on_ipad) : null,
+    ov.facets.on_ipad ? navItem('Có trên thiết bị', '▭', { name: 'library', scope: 'ipad' }, ov.facets.on_ipad) : null,
     ov.facets.problems ? navItem('Không đọc được', '⚠', { name: 'library', scope: 'problems' }, ov.facets.problems) : null,
     h('div', { class: 'nav-section' }, 'Khác'),
     navItem('Ổ lưu sách', '◫', { name: 'volumes' }, null, (S.volumes || []).filter((v) => v.low || !v.online).length || null),
-    navItem('iPad / iPhone', '▭', { name: 'ipad' }),
+    navItem('iPad / iPhone / Android', '▭', { name: 'ipad' }),
     navItem('Hoạt động', '↺', { name: 'activity' }),
     navItem('Cài đặt', '⚙', { name: 'settings' }));
   $('#nav').replaceChildren(...nav.filter(Boolean)); // replaceChildren biến null thành chữ "null"
@@ -612,7 +612,7 @@ function listRow(it) {
   const pct = it.read_status === 'read' ? 100 : Math.round((it.progress || 0) * 100);
   const dir = it.rel_path ? it.rel_path.split(/[\\/]/).slice(0, -1).join(' › ') : it.category || '';
   return [h('div', { class: 'thumb' }, coverFor(it)),
-    h('div', { class: 'c-title' }, h('span', { class: 't' }, highlight(it.title, S.q)), it.on_ipad ? h('span', { class: 'tag', title: 'Có trên iPad/iPhone' }, '▭') : null,
+    h('div', { class: 'c-title' }, h('span', { class: 't' }, highlight(it.title, S.q)), it.on_ipad ? h('span', { class: 'tag', title: 'Có trên thiết bị đã ghép' }, '▭') : null,
       it.error || it.drm ? h('span', { class: 'tag bad', title: it.error || 'File có DRM – không đọc được trong app' }, it.drm ? 'DRM' : 'Lỗi') : null),
     h('div', { class: 'c-author' }, highlight(it.authors || '—', S.q)),
     h('div', { class: 'c-fmt' }, it.format.toUpperCase()),
@@ -968,7 +968,7 @@ async function editTitle(it) {
 function sendItems(n = 1) {
   const devs = S.devices || [];
   const what = n > 1 ? `Gửi ${n} sách sang` : 'Gửi sang';
-  if (!devs.length) return [{ label: `${what} iPad / iPhone…`, run: () => toast('Chưa ghép thiết bị nào – mở mục iPad / iPhone để ghép trước.') }];
+  if (!devs.length) return [{ label: `${what} thiết bị…`, run: () => toast('Chưa ghép thiết bị nào – mở mục iPad / iPhone / Android để ghép trước.') }];
   const items = devs.map((d) => ({ label: `${what} ${d.name}`, run: () => sendTo([d.id]) }));
   if (devs.length > 1) items.push({ label: `${what} tất cả ${devs.length} thiết bị`, run: () => sendTo(devs.map((d) => d.id)) });
   return items;
@@ -1010,7 +1010,7 @@ async function sendTo(devices) {
     const names = (S.devices || []).filter((d) => devices.includes(d.id)).map((d) => d.name).join(', ');
     const skip = [];
     if (r.skipped_unsupported) skip.push(`${r.skipped_unsupported} cuốn CBR/DJVU không đọc được`);
-    if (r.skipped_device) skip.push(`${r.skipped_device} lượt PDF/truyện tranh không gửi sang iPhone`);
+    if (r.skipped_device) skip.push(`${r.skipped_device} lượt PDF/truyện tranh không gửi sang thiết bị chỉ đọc sách chữ (iPhone)`);
     if (r.skipped_missing) skip.push(`${r.skipped_missing} cuốn không còn file`);
     toast((r.books ? `Đã xếp ${r.books} sách vào hàng chờ của ${names}` : 'Không thêm được sách nào') + (skip.length ? ` · bỏ qua ${skip.join(', ')}` : ''));
   } catch (e) { fail(e); }
@@ -1149,7 +1149,7 @@ function libraryQuery() {
 function libraryTitle() {
   const v = S.view;
   if (v.name === 'series') return v.series;
-  return { all: 'Thư viện', reading: 'Đang đọc', series: 'Bộ truyện', inbox: S.ov.config.inbox_name, category: v.folder ? relLabel(v.folder) : v.category, problems: 'Không đọc được', ipad: 'Có trên iPad', not_worth: 'Không đáng đọc' }[v.scope];
+  return { all: 'Thư viện', reading: 'Đang đọc', series: 'Bộ truyện', inbox: S.ov.config.inbox_name, category: v.folder ? relLabel(v.folder) : v.category, problems: 'Không đọc được', ipad: 'Có trên thiết bị', not_worth: 'Không đáng đọc' }[v.scope];
 }
 
 async function renderLibrary() {
@@ -1953,7 +1953,7 @@ let ipadTimer = null;
 let lastQr = null; // QR đang hiện: { p, until } – giữ qua các lần vẽ lại
 async function renderIpad() {
   clearInterval(ipadTimer);
-  toolbar('iPad / iPhone', 'gửi sách sang iPad, iPhone qua Wi-Fi nhà – mỗi máy một hàng chờ');
+  toolbar('iPad / iPhone / Android', 'gửi sách sang iPad, iPhone, Android qua Wi-Fi nhà – mỗi máy một hàng chờ');
   const host = h('div', { class: 'pad' });
   view.replaceChildren(host);
   const open = new Set(); // thiết bị đang mở danh sách "đã có trên máy"
@@ -1986,7 +1986,7 @@ async function renderIpad() {
       h('div', { class: 'member' },
         h('span', { class: 'tag ' + (st.running ? 'ok' : '') }, st.running ? 'Đang bật' : 'Đang tắt'),
         h('div', { class: 'info grow' },
-          h('div', {}, st.running ? `Cho phép iPad/iPhone kết nối tại ${st.addrs.map((a) => `${a}:${st.port}`).join(', ') || 'mạng nội bộ'}` : 'Máy chủ đồng bộ tắt. Chỉ bật khi cần gửi sách; tự tắt khi đóng app.'),
+          h('div', {}, st.running ? `Cho phép thiết bị kết nối tại ${st.addrs.map((a) => `${a}:${st.port}`).join(', ') || 'mạng nội bộ'}` : 'Máy chủ đồng bộ tắt. Chỉ bật khi cần gửi sách; tự tắt khi đóng app.'),
           h('div', { class: 'small muted' }, 'Chỉ chấp nhận thiết bị trong mạng nội bộ, cần token ghép nối, chỉ đọc với ổ sách. Nếu Windows hỏi tường lửa, chọn mạng Riêng tư.')),
         h('button', { class: 'btn ' + (st.running ? '' : 'primary'), onclick: async () => { const on = !st.running; await call('ipad_enable', { on }).catch(fail); if (on) await checkNet(); draw(); } },
           st.running ? 'Tắt' : 'Bật kết nối')),
@@ -1997,17 +1997,18 @@ async function renderIpad() {
       if (lastQr && Date.now() < lastQr.until) renderQr(qrBox, lastQr.p); // vẽ lại sau mỗi lần làm mới màn hình
       kids.push(h('div', { class: 'section-title' }, 'Ghép thiết bị mới'),
         h('div', { class: 'member' }, h('div', { class: 'info grow' },
-          h('div', {}, 'Trên iPad/iPhone: Đồng bộ → đặt tên máy → quét mã QR, hoặc gõ địa chỉ và mã 6 số. QR giữ nguyên ít nhất 1 phút, dùng một lần – mỗi máy một mã.'), qrBox),
+          h('div', {}, 'Trên thiết bị: Đồng bộ → đặt tên máy → quét mã QR, hoặc gõ địa chỉ và mã 6 số. QR giữ nguyên ít nhất 1 phút, dùng một lần – mỗi máy một mã.'), qrBox),
           h('button', { class: 'btn', onclick: () => showQr(qrBox) }, 'Hiện mã QR')));
     }
 
     kids.push(h('div', { class: 'section-title' }, `Thiết bị đã ghép (${st.devices.length})`));
-    if (!st.devices.length) kids.push(h('p', { class: 'muted' }, 'Chưa ghép iPad hay iPhone nào. Bật kết nối rồi ghép ở trên.'));
+    if (!st.devices.length) kids.push(h('p', { class: 'muted' }, 'Chưa ghép thiết bị nào. Bật kết nối rồi ghép ở trên.'));
     for (const d of st.devices) {
       const phone = d.kind === 'iphone';
+      const kindTag = d.kind === 'android' ? '▯ Android' : phone ? '▯ iPhone' : '▭ iPad';
       const over = d.free_bytes != null && d.queue_bytes > d.free_bytes;
       kids.push(h('div', { class: 'device-card' },
-        h('div', { class: 'member' }, h('span', { class: 'tag' }, phone ? '▯ iPhone' : '▭ iPad'),
+        h('div', { class: 'member' }, h('span', { class: 'tag' }, kindTag),
           h('div', { class: 'info grow' }, h('div', {}, h('b', {}, d.name)),
             h('div', { class: 'small muted' }, [`Ghép ${fmtDate(d.created_at)}`, `kết nối gần nhất ${fmtDate(d.last_seen)}`, d.free_bytes != null ? `trống ${fmtBytes(d.free_bytes)}` : null,
               `có ${d.books} sách`, phone ? 'chỉ nhận sách chữ (không PDF, truyện tranh)' : null].filter(Boolean).join(' · '))),
@@ -2026,7 +2027,7 @@ async function renderIpad() {
             open.has(d.id) ? `Ẩn ${d.books} sách đã có trên máy` : `Xem ${d.books} sách đã có trên máy`)) : null,
           open.has(d.id) ? h('div', { class: 'device-books' }, ...(await call('ipad_device_books', { id: d.id }).catch(() => [])).map((it) => bookRow(it))) : null)));
     }
-    host.replaceChildren(...kids);
+    host.replaceChildren(...kids.filter(Boolean));
   };
   const bookRow = (it, action) => h('div', { class: 'member' }, h('span', { class: 'tag' }, it.format.toUpperCase()),
     h('div', { class: 'info grow' }, h('div', {}, it.title), h('div', { class: 'small muted' }, [it.series ? `${it.series}${it.volume != null ? ' · vol ' + it.volume : ''}` : it.authors, fmtBytes(it.size), action && !it.sha256 ? 'đang tính hash…' : null].filter(Boolean).join(' · '))),
@@ -2097,6 +2098,8 @@ function renderSettings() {
     field('Nghi trùng: ngưỡng tự dọn', num('suspect_auto', 40, 100), 'Nhóm nghi trùng tin cậy từ mức này trở lên (%) được tự dọn – giữ bản đề xuất, bản còn lại vào Thùng rác; dưới mức này chờ bạn duyệt. Mặc định 85, thấp nhất 40.'),
     field('Số luồng băm', num('hash_threads', 1, 16), 'SSD ngoài: 2–4.'),
     field('Giao diện', theme),
+    field('Cập nhật app', h('button', { class: 'btn', onclick: () => checkUpdate(true) }, 'Kiểm tra cập nhật'),
+      'Kiểm tra bản mới trên GitHub (rae4208/my-librarian). Có bản mới thì bấm Cập nhật ngay, app tự tải, thay file và khởi động lại.'),
     field('Độ chính xác phân loại', h('div', { style: 'display:flex;gap:10px;align-items:center' }, h('button', { class: 'btn', onclick: async () => {
       evalOut.textContent = 'Đang đo…';
       try {
@@ -2138,6 +2141,32 @@ document.addEventListener('keydown', (e) => {
 view.addEventListener('click', (e) => { if (e.target === view || e.target.classList?.contains('pad') || e.target.classList?.contains('grid-wrap')) { S.sel.clear(); grid?.refreshSelection(); } });
 document.addEventListener('contextmenu', (e) => { if (!e.target.closest('.card') && !/INPUT|TEXTAREA/.test(e.target.tagName)) e.preventDefault(); });
 
+
+// ------------------------------------------------------------------ tự cập nhật (GitHub Releases)
+async function checkUpdate(manual = true) {
+  try {
+    const u = await call('check_update');
+    if (!u.available) {
+      if (manual) toast(`Đang dùng bản mới nhất (${u.current}).`);
+      return;
+    }
+    if (!u.asset_url) {
+      if (manual) toast(`Có bản ${u.latest} nhưng chưa có file Windows đính kèm.`, { error: true });
+      return;
+    }
+    toast(`Có bản mới ${u.latest} (đang dùng ${u.current})${u.asset_size ? ` · ${fmtBytes(u.asset_size)}` : ''}.`, {
+      ms: 30000,
+      action: { label: 'Cập nhật ngay', run: async () => {
+        toast('Đang tải bản mới… app sẽ tự khởi động lại khi xong.');
+        try { await call('install_update', { url: u.asset_url }); }
+        catch (e) { fail(e); }
+      } },
+    });
+  } catch (e) {
+    if (manual) fail(e); // tự kiểm tra lúc mở app thì im lặng khi không có mạng
+  }
+}
+
 // ------------------------------------------------------------------ khởi động
 applyTheme();
 try {
@@ -2145,6 +2174,7 @@ try {
   render();
   const startFile = await call('take_open_request');
   if (startFile) openPath(startFile);
+  checkUpdate(false);
 } catch (e) {
   view.replaceChildren(h('div', { class: 'empty' }, h('div', {}, h('h2', {}, 'Không mở được dữ liệu'), h('p', {}, String(e)))));
 }

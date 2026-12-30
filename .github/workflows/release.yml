@@ -1,0 +1,110 @@
+name: Build và phát hành
+
+# Đẩy tag v<version> (vd v0.1.2) hoặc chạy tay: build APK Android + exe Windows portable,
+# tạo GitHub Release đính kèm cả hai. App tự kiểm tra Release này để cập nhật.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')" >> "$GITHUB_OUTPUT"
+          fi
+
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Cài Android SDK/NDK
+        uses: android-actions/setup-android@v3
+      - name: Cài NDK 27
+        run: sdkmanager "ndk;27.1.12297006" "platforms;android-36" "build-tools;36.0.0"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Chuẩn bị giao diện + keystore ký APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          python3 scripts/prepare-ipad-ui.py
+          mkdir -p crates/ipad/android
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > crates/ipad/android/debug.keystore
+      - name: Khởi tạo project Android và vá cấu hình
+        working-directory: crates/ipad
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT }}
+          NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.1.12297006
+        run: |
+          npm install -g @tauri-apps/cli@^2
+          cargo tauri android init
+          python3 ../../scripts/patch-android-gen.py
+      - name: Build APK (arm64, release, ký cùng key với bản trước)
+        working-directory: crates/ipad
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT }}
+          NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.1.12297006
+        run: cargo tauri android build --apk --target aarch64
+      - name: Đổi tên APK theo version
+        run: |
+          apk=$(find crates/ipad/gen/android/app/build/outputs/apk -name "*.apk" | head -1)
+          echo "APK: $apk"
+          cp "$apk" "My-Librarian-${{ needs.version.outputs.version }}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: My-Librarian-*.apk
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build exe portable
+        run: cargo build --release -p librarian-app --features tauri/custom-protocol
+      - name: Đổi tên exe theo version
+        shell: bash
+        run: cp target/release/my-librarian.exe "My-Librarian-${{ needs.version.outputs.version }}-windows.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: My-Librarian-*-windows.exe
+
+  release:
+    needs: [version, android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Tạo GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la My-Librarian-*
+          gh release create "v${{ needs.version.outputs.version }}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "My Librarian ${{ needs.version.outputs.version }}" \
+            --notes "Bản ${{ needs.version.outputs.version }}: APK Android + exe Windows portable. App bản 0.1.1 trở đi tự cập nhật trong mục Đồng bộ/Cài đặt." \
+            My-Librarian-* || \
+          gh release upload "v${{ needs.version.outputs.version }}" \
+            --repo "$GITHUB_REPOSITORY" --clobber My-Librarian-*
