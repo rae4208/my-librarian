@@ -145,6 +145,21 @@ impl Client {
     }
 }
 
+pub fn sync_stats(conn: &Connection, c: &Client) -> Result<usize> {
+    let mine = crate::stats::all(conn)?;
+    let b = serde_json::to_string(&StatsRequest { stats: mine }).map_err(|e| Error::msg(e.to_string()))?;
+    match c.req("POST", "stats").set("Content-Type", "application/json").send_string(&b) {
+        Ok(r) => {
+            let s = r.into_string().map_err(net)?;
+            let m: StatsResponse =
+                serde_json::from_str(&s).map_err(|e| Error::msg(format!("Phản hồi không hợp lệ: {e}")))?;
+            crate::stats::merge(conn, &m.stats)
+        }
+        Err(ureq::Error::Status(404, _)) => Ok(0),
+        Err(e) => Err(http_err(e)),
+    }
+}
+
 /// Đồng bộ hai chiều ghi chú/trích đoạn với máy tính. Trả số note trên máy này đổi theo máy tính.
 pub fn sync_notes(conn: &Connection, c: &Client) -> Result<usize> {
     let mine = crate::notes::all(conn)?;
@@ -467,6 +482,7 @@ pub fn sync(conn: &Connection, c: &Client, o: &Options, on: &(dyn Fn(Progress) +
     report.cancelled = o.cancel.load(Ordering::Relaxed);
     // Cờ "không đáng đọc" đi kèm mỗi lần đồng bộ (cả cho các cuốn vừa tải). Lỗi ở đây không làm hỏng lần tải.
     let _ = sync_notes(conn, c);
+    let _ = sync_stats(conn, c);
     report.marks_changed = sync_marks(conn, c, &lib_id).unwrap_or_else(|e| {
         tracing::warn!("đồng bộ cờ không đáng đọc: {e}");
         0

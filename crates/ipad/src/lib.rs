@@ -504,10 +504,21 @@ async fn sync_marks(lib: State<'_, Lib>) -> CmdResult<Option<usize>> {
         let (c, _) = sync_client::connect(&mut p).ok()?;
         let conn = ipad_lib::open(&db_path).ok()?;
         let _ = sync_client::sync_notes(&conn, &c);
+        let _ = sync_client::sync_stats(&conn, &c);
         sync_client::sync_marks(&conn, &c, &p.library_id).ok()
     })
     .join()
     .map_err(|_| "lỗi nội bộ".to_string())
+}
+
+#[tauri::command]
+fn stat_tick(lib: State<Lib>, device: String, day: String, seconds: i64) -> CmdResult<()> {
+    lib.db(|c| librarian_core::stats::tick(c, &device, &day, seconds))
+}
+
+#[tauri::command]
+fn stat_summary(lib: State<Lib>, today: String) -> CmdResult<Vec<(String, i64)>> {
+    lib.db(|c| librarian_core::stats::summary(c, &today))
 }
 
 #[tauri::command]
@@ -802,6 +813,8 @@ pub fn run() {
         note_add,
         note_update,
         note_remove,
+        stat_tick,
+        stat_summary,
         device_info,
         sync_state,
         sync_pair,

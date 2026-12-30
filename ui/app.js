@@ -164,6 +164,8 @@ function renderNav() {
     navItem('Ổ lưu sách', '◫', { name: 'volumes' }, null, (S.volumes || []).filter((v) => v.low || !v.online).length || null),
     navItem('iPad / iPhone / Android', '▭', { name: 'ipad' }),
     navItem('Hoạt động', '↺', { name: 'activity' }),
+    h('button', { class: 'nav-item', onclick: () => searchLibrary() }, h('span', { class: 'ico' }, '⌕'), h('span', { class: 'label' }, 'Tìm trong sách')),
+    h('button', { class: 'nav-item', onclick: () => showStats() }, h('span', { class: 'ico' }, '📊'), h('span', { class: 'label' }, 'Thống kê đọc')),
     navItem('Cài đặt', '⚙', { name: 'settings' }));
   $('#nav').replaceChildren(...nav.filter(Boolean)); // replaceChildren biến null thành chữ "null"
 }
@@ -1010,6 +1012,63 @@ async function convertPdf(it, quiet = false) {
     if (!quiet) fail(e);
     return false;
   }
+}
+
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+async function searchLibrary() {
+  const input = h('input', { type: 'search', placeholder: 'Tìm câu/từ trong mọi cuốn (EPUB/TXT/FB2, PDF đã chuyển EPUB)…', style: 'width:100%' });
+  const results = h('div', { style: 'max-height:52vh;overflow:auto;margin-top:10px' });
+  const run = async () => {
+    const q = input.value.trim();
+    if (q.length < 2) return;
+    results.replaceChildren(h('p', { class: 'muted' }, 'Đang tìm (xây chỉ mục dần)…'));
+    try {
+      const r = await call('search_library', { q });
+      results.replaceChildren(
+        r.indexing ? h('p', { class: 'muted small' }, `Còn ${r.indexing} cuốn chưa lập chỉ mục — tìm lại để xây tiếp.`) : null,
+        ...(r.hits.length ? r.hits.map((hit) => h('div', { style: 'margin-bottom:12px' },
+          h('button', { class: 'btn link', onclick: () => read(hit.book_id) }, `${hit.title} (${hit.format.toUpperCase()}) · ${hit.count} chỗ`),
+          h('div', { class: 'small muted' }, '…' + hit.snippet + '…')))
+          : [h('p', { class: 'muted' }, 'Không thấy trong các cuốn đã lập chỉ mục.')]));
+    } catch (e) { fail(e); }
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') run(); });
+  modal({ title: 'Tìm trong sách', ok: 'Tìm', cancel: 'Đóng', content: h('div', { style: 'margin-bottom:16px;min-width:min(640px,80vw)' }, input, results) })
+    .then((ok) => { if (ok) run(); });
+  setTimeout(() => input.focus(), 0);
+}
+
+async function showStats() {
+  try {
+    const rows = await call('stat_summary', { today: todayStr() });
+    const byDay = new Map(rows);
+    const days = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(); d.setDate(d.getDate() - i);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      days.push([key, byDay.get(key) || 0]);
+    }
+    let streak = 0;
+    for (let i = 0; ; i++) {
+      const d = new Date(); d.setDate(d.getDate() - i);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      if (byDay.get(key) > 0) streak++;
+      else if (i === 0) continue;
+      else break;
+    }
+    const todayMin = Math.round((byDay.get(todayStr()) || 0) / 60);
+    const max = Math.max(60, ...days.map(([, s]) => s));
+    modal({ title: 'Thống kê đọc', ok: 'Đóng', cancel: null,
+      content: h('div', { style: 'margin-bottom:16px;min-width:min(480px,80vw)' },
+        h('p', {}, `Hôm nay: ${todayMin} phút · Chuỗi ngày đọc: ${streak} ngày`),
+        h('div', { style: 'display:flex;gap:8px;align-items:flex-end;height:120px' },
+          ...days.map(([day, s]) => h('div', { style: 'flex:1;text-align:center' },
+            h('div', { class: 'small muted' }, Math.round(s / 60) + 'p'),
+            h('div', { style: `height:${Math.max(3, (s / max) * 84)}px;background:linear-gradient(180deg,#f0c96a,#dfa93c);border-radius:6px 6px 0 0` }),
+            h('div', { class: 'small muted' }, day.slice(8) + '/' + day.slice(5, 7))))),
+        h('p', { class: 'muted small' }, 'Số liệu gộp điện thoại + máy tính khi đồng bộ.')) });
+  } catch (e) { fail(e); }
 }
 
 async function showBookDevices(it) {

@@ -182,6 +182,15 @@ class Reader {
     if (!this.engine.hasToc?.() && !this.markBtn && !this.ctx.notes) this.tocBtn.hidden = true;
     if (!this.engine.search) this.searchBtn.hidden = true;
     this.updateNextVol();
+    // Thống kê đọc: cứ 30 giây đang mở sách ghi một nhịp (đồng bộ theo thiết bị+ngày).
+    let device = localStorage.getItem('statsDevice');
+    if (!device) { device = 'dev-' + Math.random().toString(36).slice(2, 10); localStorage.setItem('statsDevice', device); }
+    this.statTimer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      const d = new Date();
+      const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      this.ctx.call('stat_tick', { device, day, seconds: 30 }).catch(() => {});
+    }, 30000);
     this.setChrome(true);
     this.autoHide(2500);
   }
@@ -914,6 +923,7 @@ class Reader {
     if (this.closed) return;
     this.closed = true;
     this.stopTts?.();
+    clearInterval(this.statTimer);
     clearTimeout(this.hideT);
     if (!deleted) await this.flush();
     document.removeEventListener('keydown', this.onKey, true);

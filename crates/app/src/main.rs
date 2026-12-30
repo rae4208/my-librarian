@@ -589,6 +589,30 @@ async fn pdfs_without_epub(state: State<'_, AppState>) -> CmdResult<Vec<i64>> {
     .await
 }
 
+#[tauri::command]
+async fn stat_tick(state: State<'_, AppState>, device: String, day: String, seconds: i64) -> CmdResult<()> {
+    with_lib(&state.lib, move |lib| librarian_core::stats::tick(&lib.conn, &device, &day, seconds)).await
+}
+
+#[tauri::command]
+async fn stat_summary(state: State<'_, AppState>, today: String) -> CmdResult<Vec<(String, i64)>> {
+    with_lib(&state.lib, move |lib| librarian_core::stats::summary(&lib.conn, &today)).await
+}
+
+/// Tìm toàn văn: xây thêm chỉ mục một ít rồi tìm.
+#[tauri::command]
+async fn search_library(
+    state: State<'_, AppState>,
+    q: String,
+) -> CmdResult<serde_json::Value> {
+    with_lib(&state.lib, move |lib| {
+        let (_, missing) = librarian_core::fulltext::build_some(&lib.conn, 25)?;
+        let hits = librarian_core::fulltext::search(&lib.conn, &q, 60)?;
+        Ok(serde_json::json!({ "hits": hits, "indexing": missing }))
+    })
+    .await
+}
+
 /// Đường dẫn file được truyền lúc khởi động (nếu có), lấy một lần.
 #[tauri::command]
 fn take_open_request(state: State<'_, AppState>) -> Option<String> {
@@ -2332,6 +2356,9 @@ fn main() {
             note_remove,
             convert_pdf_epub,
             pdfs_without_epub,
+            stat_tick,
+            stat_summary,
+            search_library,
             take_open_request,
             open_path,
             toggle_fullscreen,

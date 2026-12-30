@@ -109,6 +109,18 @@ pub struct NotesResponse {
     pub notes: Vec<crate::notes::Note>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StatsRequest {
+    #[serde(default)]
+    pub stats: Vec<crate::stats::DayStat>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StatsResponse {
+    #[serde(default)]
+    pub stats: Vec<crate::stats::DayStat>,
+}
+
 /// Nội dung mã QR ghép nối (I3-02).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PairQr {
