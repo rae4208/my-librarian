@@ -117,12 +117,13 @@ class Reader {
     this.markBtn = this.ctx.bookmarks && b.id >= 0 ? btn(icon('bookmark'), 'Đánh dấu trang này', () => this.toggleMark(), { class: 'r-btn r-mark-btn', 'aria-pressed': 'false' }) : null;
     const backBtn = btn('‹ Thư viện', 'Quay lại thư viện (Esc)', () => this.close(), { class: 'r-btn text' });
     const styleBtn = btn('Aa', 'Giao diện đọc', () => this.togglePanel('style'));
+    this.ttsBtn = btn('🔊', 'Đọc thành tiếng', () => this.toggleTts());
     const moreBtn = btn('⋯', 'Thêm', (e) => this.moreMenu(e));
     // Cầm máy tay trái: đánh dấu trang, mục lục, tìm, Aa ở góc trái; quay lại và "Thêm" sang phải.
-    this.leftGroup = this.ctx.leftHand ? h('div', { class: 'r-group' }, this.markBtn, this.tocBtn, this.searchBtn, styleBtn)
+    this.leftGroup = this.ctx.leftHand ? h('div', { class: 'r-group' }, this.markBtn, this.tocBtn, this.searchBtn, styleBtn, this.ttsBtn)
       : h('div', { class: 'r-group' }, backBtn, this.tocBtn);
     this.rightGroup = this.ctx.leftHand ? h('div', { class: 'r-group' }, moreBtn, backBtn)
-      : h('div', { class: 'r-group' }, this.markBtn, this.searchBtn, styleBtn, moreBtn);
+      : h('div', { class: 'r-group' }, this.markBtn, this.searchBtn, this.ttsBtn, styleBtn, moreBtn);
     this.markSide = this.ctx.leftHand ? 'left' : 'right';
     this.top = h('header', { class: 'r-top' + (this.ctx.leftHand ? ' left-hand' : '') }, this.leftGroup, this.titleEl, this.rightGroup);
     this.bottom = h('footer', { class: 'r-bottom' }, this.preview,
@@ -678,7 +679,9 @@ class Reader {
         onclick: () => this.saveNote({ ...this.pendingSel, note: '', color: c }) }));
     this.selBar.replaceChildren(...dots,
       h('button', { class: 'lbl', onpointerdown: (e) => e.preventDefault(),
-        onclick: () => { const d = this.pendingSel; this.hideSelection(); this.openNoteEditor(null, d); } }, '✎ Note'));
+        onclick: () => { const d = this.pendingSel; this.hideSelection(); this.openNoteEditor(null, d); } }, '✎ Note'),
+      h('button', { class: 'lbl', onpointerdown: (e) => e.preventDefault(),
+        onclick: () => { const d = this.pendingSel; this.hideSelection(); this.translateSel(d.excerpt); } }, '🌐 Dịch'));
     this.selBar.hidden = false;
     const r = this.root.getBoundingClientRect();
     this.selBar.style.left = clamp(x - r.left, 110, r.width - 110) + 'px';
@@ -796,10 +799,121 @@ class Reader {
     else this.engine.seek(n.progress, true);
   }
 
+
+  // ---------------------------------------------------------------- đọc thành tiếng + dịch
+  /** Dịch đoạn bôi chọn Anh↔Việt (MyMemory miễn phí, chỉ gửi đoạn đã chọn), tra từ điển nếu là 1 từ tiếng Anh. */
+  async translateSel(text) {
+    const isVi = /[àáâãèéêìíòóôõùúýăđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/i.test(text);
+    const pair = isVi ? 'vi|en' : 'en|vi';
+    const box = (body) => {
+      this.noteBox.replaceChildren(
+        h('b', {}, isVi ? 'Dịch Việt → Anh' : 'Dịch Anh → Việt'),
+        h('div', { class: 'ex' }, text.length > 400 ? text.slice(0, 400) + '…' : text),
+        body,
+        h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => { this.noteBox.hidden = true; } }, 'Đóng')));
+      this.noteBox.hidden = false;
+    };
+    box(h('p', {}, 'Đang dịch…'));
+    try {
+      const cacheKey = 'tr:' + pair + ':' + text.slice(0, 200);
+      let out = localStorage.getItem(cacheKey);
+      if (!out) {
+        const r = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 480))}&langpair=${pair}`);
+        if (!r.ok) throw new Error('mạng');
+        const j = await r.json();
+        out = j.responseData?.translatedText || '';
+        if (out) try { localStorage.setItem(cacheKey, out); } catch { /* đầy bộ nhớ đệm */ }
+      }
+      let dict = null;
+      if (!isVi && /^[A-Za-z][A-Za-z'-]{1,30}$/.test(text.trim())) {
+        try {
+          const d = await (await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(text.trim().toLowerCase()))).json();
+          const m = d?.[0]?.meanings?.[0];
+          if (m) dict = h('p', {}, h('i', {}, m.partOfSpeech + ': '), m.definitions?.[0]?.definition || '');
+        } catch { /* không có mục từ */ }
+      }
+      box(h('div', {}, h('p', { style: 'font-size:1.08em' }, out || 'Không dịch được đoạn này.'), dict));
+    } catch {
+      box(h('p', {}, 'Không có mạng nên chưa dịch được. Kết nối mạng rồi bôi chọn lại nhé.'));
+    }
+  }
+
+  toggleTts() {
+    if (!('speechSynthesis' in window)) return this.ctx.toast('Máy này không có giọng đọc hệ thống.');
+    if (this.ttsOn) return this.stopTts();
+    this.openTtsPanel();
+  }
+  openTtsPanel() {
+    let rate = +(localStorage.getItem('ttsRate') || 1);
+    let sleep = 0;
+    const rateRow = h('div', { class: 'row', role: 'radiogroup', 'aria-label': 'Tốc độ đọc' },
+      ...[0.8, 1, 1.25, 1.5].map((r) => h('button', { class: 'btn', 'aria-pressed': String(r === rate),
+        onclick: (e) => { rate = r; localStorage.setItem('ttsRate', r); [...rateRow.children].forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); } }, r + 'x')));
+    const sleepRow = h('div', { class: 'row', role: 'radiogroup', 'aria-label': 'Hẹn giờ ngủ' },
+      ...[[0, 'Tắt'], [15, '15 phút'], [30, '30 phút'], [60, '60 phút'], [-1, 'Hết chương']].map(([v, l]) =>
+        h('button', { class: 'btn', 'aria-pressed': String(v === sleep),
+          onclick: (e) => { sleep = v; [...sleepRow.children].forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); } }, l)));
+    this.noteBox.replaceChildren(
+      h('b', {}, '🔊 Đọc thành tiếng'),
+      h('p', { class: 'muted' }, 'Dùng giọng hệ thống của máy (ưu tiên giọng tiếng Việt nếu có). Nội dung sách không gửi lên máy chủ của app; một số giọng hệ thống có thể dùng dịch vụ online của hãng máy.'),
+      h('div', {}, 'Tốc độ'), rateRow,
+      h('div', {}, 'Hẹn giờ ngủ tự dừng'), sleepRow,
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', onclick: () => { this.noteBox.hidden = true; } }, 'Huỷ'),
+        h('button', { class: 'btn primary', onclick: () => { this.noteBox.hidden = true; this.startTts(rate, sleep); } }, '▶ Đọc từ trang này')));
+    this.noteBox.hidden = false;
+  }
+  async startTts(rate, sleepMin) {
+    const paras = await this.engine.ttsText?.().catch(() => null);
+    if (!paras?.length) return this.ctx.toast('Trang này không có chữ để đọc (truyện tranh/PDF scan).');
+    this.stopTts();
+    this.ttsOn = true;
+    this.ttsBtn.textContent = '⏹';
+    const voices = speechSynthesis.getVoices();
+    const vi = voices.find((v) => /^vi/i.test(v.lang));
+    clearTimeout(this.ttsSleepT);
+    if (sleepMin > 0) this.ttsSleepT = setTimeout(() => this.stopTts(), sleepMin * 60000);
+    let i = 0;
+    const speakNext = () => {
+      if (!this.ttsOn) return;
+      if (i >= paras.length) {
+        if (sleepMin === -1) return this.stopTts();
+        // Hết trang/chương hiện tại: lật trang rồi đọc tiếp.
+        const before = this.loc.fraction;
+        this.next();
+        setTimeout(async () => {
+          if (!this.ttsOn) return;
+          if (Math.abs(this.loc.fraction - before) < 0.00001) return this.stopTts();
+          const next = await this.engine.ttsText?.().catch(() => null);
+          if (!next?.length) return this.stopTts();
+          paras.splice(0, paras.length, ...next);
+          i = 0;
+          speakNext();
+        }, 700);
+        return;
+      }
+      const u = new SpeechSynthesisUtterance(paras[i++]);
+      u.rate = rate;
+      if (vi) { u.voice = vi; u.lang = vi.lang; } else u.lang = 'vi-VN';
+      u.onend = speakNext;
+      u.onerror = () => this.stopTts();
+      speechSynthesis.speak(u);
+    };
+    speakNext();
+    this.ctx.toast('Đang đọc — bấm ⏹ để dừng.');
+  }
+  stopTts() {
+    this.ttsOn = false;
+    clearTimeout(this.ttsSleepT);
+    try { speechSynthesis.cancel(); } catch { /* không có TTS */ }
+    if (this.ttsBtn) this.ttsBtn.textContent = '🔊';
+  }
+
   // ---------------------------------------------------------------- đóng
   async close(notify = true, deleted = false) {
     if (this.closed) return;
     this.closed = true;
+    this.stopTts?.();
     clearTimeout(this.hideT);
     if (!deleted) await this.flush();
     document.removeEventListener('keydown', this.onKey, true);
@@ -996,6 +1110,17 @@ class FoliateEngine {
     }
   }
   noteLocator() { return this.last?.cfi ?? null; }
+  ttsText() {
+    const docs = this.view?.renderer?.getContents?.() || [];
+    const out = [];
+    for (const { doc } of docs) {
+      for (const el of doc.querySelectorAll('p, h1, h2, h3, li, blockquote')) {
+        const t = el.innerText?.trim();
+        if (t && t.length > 1) out.push(t);
+      }
+    }
+    return out.slice(0, 400);
+  }
 
   destroy() { this.view?.close(); this.view?.remove(); }
 }
@@ -1603,6 +1728,13 @@ class PdfEngine {
     });
   }
   noteLocator() { return 'page:' + this.i; }
+  async ttsText() {
+    const page = await this.doc.getPage(this.i + 1);
+    const tc = await page.getTextContent();
+    let text = '';
+    for (const item of tc.items) text += item.str + (item.hasEOL ? '\n' : ' ');
+    return text.split(/\n\s*\n|(?<=[.!?…])\s+(?=[A-ZÀ-Ỹ“"])/).map((s) => s.trim()).filter((s) => s.length > 1);
+  }
 
   destroy() {
     this.io?.disconnect();
@@ -1651,6 +1783,11 @@ class TextEngine {
   }
   paged() { return false; }
   noteLocator() { return 'scroll:' + (this.r.stage.scrollTop / this.max()).toFixed(5); }
+  ttsText() {
+    const top = this.r.stage.scrollTop;
+    return [...this.col.children].filter((el) => el.offsetTop + el.offsetHeight >= top)
+      .map((el) => el.innerText.trim()).filter(Boolean).slice(0, 200);
+  }
   next() { this.r.stage.scrollBy({ top: this.r.stage.clientHeight * 0.9, behavior: 'smooth' }); }
   prev() { this.r.stage.scrollBy({ top: -this.r.stage.clientHeight * 0.9, behavior: 'smooth' }); }
   seek(f) { this.r.stage.scrollTop = clamp(f, 0, 1) * this.max(); }
