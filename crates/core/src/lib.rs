@@ -35,6 +35,7 @@ pub mod metaedit;
 #[cfg(feature = "desktop")]
 pub mod moves;
 pub mod notes;
+pub mod pdf_epub;
 pub mod normalize;
 #[cfg(feature = "desktop")]
 pub mod pdf_repair;

@@ -8,6 +8,8 @@ pub enum Error {
     Db(#[from] rusqlite::Error),
     #[error("Lỗi JSON: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("Lỗi nén/giải nén: {0}")]
+    Zip(#[from] zip::result::ZipError),
     #[error("Chế độ chỉ đọc đang bật: không thay đổi file sách nào")]
     ReadOnly,
     #[error("Một tiến trình quét khác đang chạy")]

@@ -301,6 +301,13 @@ api.listen('scan-done', async (e) => {
   store('bannerSeen', 0);
   await refreshOverview();
   render();
+  // Tự chuyển PDF → EPUB nếu người dùng bật trong Cài đặt.
+  try {
+    const cfg = S.ov?.config;
+    if (cfg?.auto_convert_pdf) {
+      for (const id of await call('pdfs_without_epub')) await convertPdf({ id, format: 'pdf' }, true);
+    }
+  } catch { /* lần quét sau thử lại */ }
 });
 
 // ------------------------------------------------------------------ dọn trùng chạy nền (hộp tiến trình)
@@ -896,6 +903,7 @@ function itemMenu(x, y, it) {
     '-',
     ...sendItems(n),
     it.on_ipad ? { label: 'Có trên thiết bị nào?', run: () => showBookDevices(it) } : null,
+    (it.format === 'pdf' || it.formats?.includes('pdf')) ? { label: 'Chuyển sang EPUB', run: () => convertPdf(it) } : null,
     { label: 'Đánh dấu đã đọc', run: () => markRead('read') },
     { label: 'Đánh dấu chưa đọc', run: () => markRead('unread') },
     notWorthItem(n, false),
@@ -972,6 +980,36 @@ function sendItems(n = 1) {
   const items = devs.map((d) => ({ label: `${what} ${d.name}`, run: () => sendTo([d.id]) }));
   if (devs.length > 1) items.push({ label: `${what} tất cả ${devs.length} thiết bị`, run: () => sendTo(devs.map((d) => d.id)) });
   return items;
+}
+
+let pdfjsLib = null;
+/** Trích chữ từng trang PDF bằng pdf.js (font subset calibre mà thư viện Rust trích rỗng) rồi nhờ Rust dựng EPUB. */
+async function convertPdf(it, quiet = false) {
+  const id = it.format === 'pdf' ? it.id : it.cover_book_id;
+  try {
+    if (!quiet) toast('Đang chuyển PDF sang EPUB…');
+    pdfjsLib ??= await import('./vendor/foliate-js/vendor/pdfjs/pdf.mjs');
+    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./vendor/foliate-js/vendor/pdfjs/pdf.worker.mjs', import.meta.url).href;
+    const res = await fetch(bookBase({ id, format: 'pdf' }) + 'file');
+    if (!res.ok) throw new Error('Không đọc được file PDF');
+    const doc = await pdfjsLib.getDocument({ data: await res.arrayBuffer() }).promise;
+    const pages = [];
+    for (let j = 1; j <= doc.numPages; j++) {
+      const page = await doc.getPage(j);
+      const tc = await page.getTextContent();
+      let text = '';
+      for (const item of tc.items) text += item.str + (item.hasEOL ? '\n' : ' ');
+      pages.push(text);
+    }
+    await doc.destroy();
+    const r = await call('convert_pdf_epub', { id, pages, overwrite: false });
+    toast(`Đã tạo EPUB: ${r.chapters} chương, ${r.pages} trang. Quét lại để thấy trong thư viện.`,
+      { action: { label: 'Quét ngay', run: () => call('start_scan').catch(fail) } });
+    return true;
+  } catch (e) {
+    if (!quiet) fail(e);
+    return false;
+  }
 }
 
 async function showBookDevices(it) {
@@ -2083,6 +2121,8 @@ function renderSettings() {
     }), 'Mặc định bật. Xem trước bằng lệnh: librarian triage.'),
     field('Thư mục con', chk('flatten_subfolders', 'Mỗi lần quét, đưa sách trong thư mục con lạ ra thư mục thể loại'),
       'Mặc định bật (cần bật Tự phân loại). Chỉ giữ thư mục con bạn tạo bằng app (chuột phải lên thể loại → Thêm thư mục con; gõ đúng tên một thư mục có sẵn để giữ nó) và đích của Tag → thể loại. Thư mục con chép theo từ nguồn được làm phẳng: tên file chung chung như “Tập 3” thành “One Piece - Tập 3”, trùng tên thêm (1); thư mục đã hết sách vào Thùng rác. Lô “Làm phẳng thư mục con” hoàn tác được ở Hoạt động.'),
+    field('PDF → EPUB', chk('auto_convert_pdf', 'Tự chuyển PDF mới sang EPUB sau mỗi lần quét (tối đa 5 cuốn/lần)'),
+      'Mặc định tắt. Bản EPUB tạo cạnh file PDF gốc, cùng một cuốn trong thư viện, gửi sang điện thoại như EPUB thường. PDF scan ảnh không chuyển được. Chuột phải sách PDF → “Chuyển sang EPUB” để chuyển tay.'),
     field('Sách đã xoá', chk('auto_reject_deleted', 'Tải lại đúng cuốn đã xoá thì tự đưa vào Thùng rác'),
       'Mặc định bật. App nhớ dung lượng + mã băm của sách bạn đã xoá (kể cả sau khi dọn sạch Thùng rác Windows). Bản y hệt tải về lần sau bị loại khi quét; bản gần giống hiện ở “Nghi trùng” để bạn duyệt. Khôi phục từ Thùng rác thì app thôi nhớ cuốn đó.'),
     field('Thư mục thể loại', h('button', { class: 'btn', onclick: () => openFolderManager() }, 'Quản lý thư mục…'),

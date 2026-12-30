@@ -36,6 +36,9 @@ pub struct Config {
     /// Tự phân loại hộp thư đến mỗi lần quét (đọc metadata.opf, làm phẳng thư mục kiểu Calibre, tạo thư mục
     /// thể loại mới, chưa chắc → "Khác", dọn mọi file không phải sách và thư mục thừa vào Thùng rác). Mặc định BẬT.
     pub auto_triage: bool,
+    /// Tự chuyển PDF mới sang EPUB sau mỗi lần quét. Mặc định TẮT (không tự sinh file ngoài ý người dùng).
+    #[serde(default)]
+    pub auto_convert_pdf: bool,
     /// Mỗi lần quét, sách mới tải về có nội dung y hệt một cuốn đã xoá trước đây (xem deleted.rs) được tự đưa vào
     /// Thùng rác. Mặc định BẬT.
     pub auto_reject_deleted: bool,
@@ -77,6 +80,7 @@ impl Default for Config {
             exclude_names: vec!["$RECYCLE.BIN".into(), "System Volume Information".into(), ".Trashes".into()],
             read_only: false,
             auto_triage: true,
+            auto_convert_pdf: false,
             auto_reject_deleted: true,
             blocked_categories: Vec::new(),
             tag_map: Vec::new(),

@@ -544,6 +544,51 @@ async fn note_remove(state: State<'_, AppState>, uid: String) -> CmdResult<()> {
     with_lib(&state.lib, move |lib| librarian_core::notes::remove(&lib.conn, &uid)).await
 }
 
+/// Chuyển PDF sang EPUB cạnh file gốc từ chữ từng trang giao diện trích bằng pdf.js.
+#[tauri::command]
+async fn convert_pdf_epub(
+    state: State<'_, AppState>,
+    id: i64,
+    pages: Vec<String>,
+    overwrite: bool,
+) -> CmdResult<librarian_core::pdf_epub::ConvertReport> {
+    with_lib(&state.lib, move |lib| {
+        let b = db::get_book(&lib.conn, id)?
+            .ok_or_else(|| librarian_core::Error::msg("Không có sách này"))?;
+        librarian_core::pdf_epub::convert_from_pages(
+            std::path::Path::new(&b.path),
+            pages,
+            &b.title,
+            &b.authors,
+            overwrite,
+        )
+    })
+    .await
+}
+
+/// PDF trong thư viện chưa có bản EPUB cạnh file gốc (cho tự chuyển sau quét).
+#[tauri::command]
+async fn pdfs_without_epub(state: State<'_, AppState>) -> CmdResult<Vec<i64>> {
+    with_lib(&state.lib, move |lib| {
+        let mut st = lib.conn.prepare(
+            "SELECT id, path FROM books WHERE format = 'pdf' AND status = 'present' ORDER BY id DESC LIMIT 200",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, path) = row?;
+            if !std::path::Path::new(&path).with_extension("epub").exists() {
+                out.push(id);
+            }
+            if out.len() >= 5 {
+                break;
+            }
+        }
+        Ok(out)
+    })
+    .await
+}
+
 /// Đường dẫn file được truyền lúc khởi động (nếu có), lấy một lần.
 #[tauri::command]
 fn take_open_request(state: State<'_, AppState>) -> Option<String> {
@@ -2285,6 +2330,8 @@ fn main() {
             note_add,
             note_update,
             note_remove,
+            convert_pdf_epub,
+            pdfs_without_epub,
             take_open_request,
             open_path,
             toggle_fullscreen,
