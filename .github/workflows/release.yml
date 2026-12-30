@@ -34,10 +34,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Cài Android SDK/NDK
-        uses: android-actions/setup-android@v3
-      - name: Cài NDK 27
-        run: sdkmanager "ndk;27.1.12297006" "platforms;android-36" "build-tools;36.0.0"
+      - name: Cài NDK 27 (SDK có sẵn trên runner)
+        run: |
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.1.12297006" "platforms;android-36" "build-tools;36.0.0"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
