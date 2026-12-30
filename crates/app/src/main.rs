@@ -483,6 +483,67 @@ async fn save_position(
     with_lib(&state.lib, move |lib| reader::save_position(&lib.conn, id, locator.as_deref(), progress)).await
 }
 
+/// SHA-256 của sách trên máy tính (khoá ghi chú, khớp sha thiết bị nhận khi đồng bộ).
+/// Chưa băm thì băm ngay file và lưu lại.
+fn book_sha(lib: &mut librarian_core::Library, id: i64) -> librarian_core::Result<String> {
+    let b = db::get_book(&lib.conn, id)?
+        .ok_or_else(|| librarian_core::Error::msg("Không có sách này"))?;
+    if let Some(h) = &b.full_hash {
+        if b.hash_size == Some(b.size) && b.hash_mtime == Some(b.mtime) {
+            return Ok(h.clone());
+        }
+    }
+    let h = librarian_core::hash::full_hash(std::path::Path::new(&b.path), None)?;
+    librarian_core::notes::cache_full_hash(&lib.conn, id, &h, b.size, b.mtime)?;
+    Ok(h)
+}
+
+#[tauri::command]
+async fn note_list(state: State<'_, AppState>, id: i64) -> CmdResult<Vec<librarian_core::notes::Note>> {
+    if id < 0 {
+        return Ok(Vec::new());
+    }
+    with_lib(&state.lib, move |lib| {
+        let sha = book_sha(lib, id)?;
+        librarian_core::notes::list(&lib.conn, &sha)
+    })
+    .await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn note_add(
+    state: State<'_, AppState>,
+    id: i64,
+    locator: Option<String>,
+    progress: f64,
+    excerpt: String,
+    note: String,
+    color: String,
+) -> CmdResult<librarian_core::notes::Note> {
+    with_lib(&state.lib, move |lib| {
+        let sha = book_sha(lib, id)?;
+        librarian_core::notes::add(&lib.conn, &sha, locator.as_deref(), progress, &excerpt, &note, &color)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn note_update(
+    state: State<'_, AppState>,
+    uid: String,
+    note: String,
+    color: String,
+    pinned: bool,
+) -> CmdResult<Option<librarian_core::notes::Note>> {
+    with_lib(&state.lib, move |lib| librarian_core::notes::update(&lib.conn, &uid, &note, &color, pinned)).await
+}
+
+#[tauri::command]
+async fn note_remove(state: State<'_, AppState>, uid: String) -> CmdResult<()> {
+    with_lib(&state.lib, move |lib| librarian_core::notes::remove(&lib.conn, &uid)).await
+}
+
 /// Đường dẫn file được truyền lúc khởi động (nếu có), lấy một lần.
 #[tauri::command]
 fn take_open_request(state: State<'_, AppState>) -> Option<String> {
@@ -2220,6 +2281,10 @@ fn main() {
             open_external,
             reader_info,
             save_position,
+            note_list,
+            note_add,
+            note_update,
+            note_remove,
             take_open_request,
             open_path,
             toggle_fullscreen,

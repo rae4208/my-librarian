@@ -17,7 +17,7 @@ const BOOK_PREF_KEY = 'readerPrefsByBook';
 const PER_BOOK_MAX = 300;
 const DEFAULTS = {
   theme: 'auto', fontScale: 100, font: 'publisher', lineHeight: 1.5, margin: 'normal', justify: true, flow: 'paginated', phoneFlow: 'scrolled',
-  comicLayout: 'auto', comicFit: 'page', comicDir: 'ltr', comicScroll: false, pdfFlow: 'scrolled', pdfZoom: 1,
+  comicLayout: 'auto', comicFit: 'page', comicDir: 'ltr', comicScroll: false, pdfFlow: 'scrolled', pdfZoom: 1, pageTurn: 'flip', pdfFit: 'width', pdfCrop: true,
 };
 const readJson = (k) => { try { const v = JSON.parse(localStorage.getItem(k) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
 const writeJson = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* bỏ qua */ } };
@@ -50,6 +50,9 @@ const appDark = () => (document.documentElement.dataset.theme || (matchMedia('(p
 const themeOf = (p) => THEMES[p.theme] || (appDark() ? THEMES.night : THEMES.white);
 const pct = (f) => Math.round((f || 0) * 100) + '%';
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+// Màu đánh dấu trích đoạn (vàng ngân hạnh là mặc định).
+const NOTE_COLORS = { gold: '#e8b64c', pink: '#f28bb4', green: '#7fc97f', blue: '#7ab8e8', purple: '#b79ae0' };
+const noteColor = (c) => NOTE_COLORS[c] || NOTE_COLORS.gold;
 const parsePage = (loc) => { const m = /^page:(\d+)$/.exec(loc || ''); return m ? +m[1] : null; };
 
 // Biểu tượng vẽ bằng SVG (ký tự ⌕ hiển thị quá nhỏ trên iPad). Cỡ theo font-size của nút: 1.15em.
@@ -67,7 +70,7 @@ export const readerOpen = () => !!current;
 /**
  * Mở sách trong trình đọc. `ctx`: { call, toast, fail, modal, bookBase(book) → URL gốc của book://,
  * onClose(changed), onDelete(book) → Promise<bool>,
- * bookmarks?: bool (có lệnh bookmark_list/add/remove), mobile?: bool (iPad/iPhone: bỏ mục chỉ có trên máy tính),
+ * bookmarks?: bool (có lệnh bookmark_list/add/remove), notes?: bool (có lệnh note_list/add/update/remove), mobile?: bool (iPad/iPhone: bỏ mục chỉ có trên máy tính),
  * leftHand?: bool (iPhone: nhóm nút nhanh dồn về góc dưới trái),
  * phone?: bool (điện thoại: kiểu đọc lưu riêng – mặc định cuộn liền mạch như Apple Books) }.
  */
@@ -128,8 +131,14 @@ class Reader {
     this.pop = h('div', { class: 'r-pop', hidden: true, role: 'dialog', 'aria-label': 'Giao diện đọc' });
     this.endCard = h('div', { class: 'r-end', hidden: true });
     this.spinner = h('div', { class: 'r-loading' }, h('div', { class: 'r-spin' }), h('div', {}, 'Đang mở sách…'));
+    this.selBar = h('div', { class: 'r-selbar', hidden: true, role: 'toolbar', 'aria-label': 'Đánh dấu trích đoạn' });
+    this.noteBox = h('div', { class: 'r-notebox', hidden: true, role: 'dialog', 'aria-label': 'Ghi chú' });
+    this.flipShade = h('div', { class: 'r-flip-shade', 'aria-hidden': 'true' });
     this.root = h('div', { class: 'reader', role: 'application', 'aria-label': 'Trình đọc: ' + b.title },
-      this.stage, this.spinner, this.top, this.bottom, this.panel, this.pop, this.endCard);
+      this.stage, this.flipShade, this.spinner, this.top, this.bottom, this.panel, this.pop, this.endCard, this.selBar, this.noteBox);
+    this.notes = [];
+    this.injectNoteCss();
+    this.attachSwipe(this.stage);
     document.body.append(this.root);
     document.body.classList.add('reading');
     this.applyTheme();
@@ -165,7 +174,11 @@ class Reader {
       try { this.marks = await this.ctx.call('bookmark_list', { id: b.id }); } catch (e) { console.warn('bookmark_list', e); }
       this.updateMark();
     }
-    if (!this.engine.hasToc?.() && !this.markBtn) this.tocBtn.hidden = true;
+    if (this.ctx.notes && b.id >= 0) {
+      try { this.notes = await this.ctx.call('note_list', { id: b.id }); } catch (e) { console.warn('note_list', e); }
+      this.engine.applyNotes?.(this.notes);
+    }
+    if (!this.engine.hasToc?.() && !this.markBtn && !this.ctx.notes) this.tocBtn.hidden = true;
     if (!this.engine.search) this.searchBtn.hidden = true;
     this.updateNextVol();
     this.setChrome(true);
@@ -259,9 +272,40 @@ class Reader {
   next() {
     if (!this.endCard.hidden && this.info.next) return this.openVolume(this.info.next);
     if (this.atEnd) return this.showEnd();
+    this.pageTurnFx(1);
     return this.engine.next();
   }
-  prev() { this.endCard.hidden = true; return this.engine.prev(); }
+  prev() { this.endCard.hidden = true; this.pageTurnFx(-1); return this.engine.prev(); }
+
+  /** Hiệu ứng chuyển trang: lật (gấp mép + bóng quét) hoặc trượt, theo hướng. Chỉ chạy ở chế độ trang;
+   *  lật nhanh liên tục thì khởi động lại hiệu ứng ngay, không xếp hàng chờ nên không kẹt trang. */
+  pageTurnFx(dir) {
+    const mode = this.prefs.pageTurn;
+    if (mode === 'none' || reduceMotion() || this.engine?.paged?.() === false) return;
+    const rtl = this.engine.dir?.() === 'rtl';
+    const forward = rtl ? dir < 0 : dir > 0;
+    const cls = (mode === 'slide' ? 'turn-slide-' : 'turn-flip-') + (forward ? 'next' : 'prev');
+    this.root.classList.remove('turn-flip-next', 'turn-flip-prev', 'turn-slide-next', 'turn-slide-prev');
+    void this.root.offsetWidth; // ép reflow để animation chạy lại từ đầu
+    this.root.classList.add(cls);
+    clearTimeout(this.flipT);
+    this.flipT = setTimeout(() => this.root.classList.remove(cls), 380);
+  }
+
+  /** Vuốt ngang để lật trang (điện thoại/máy tính bảng). Bôi chọn chữ thì không lật. */
+  attachSwipe(el, doc) {
+    let sx = 0, sy = 0, t = 0;
+    el.addEventListener('touchstart', (e) => { const c = e.changedTouches[0]; sx = c.clientX; sy = c.clientY; t = Date.now(); }, { passive: true });
+    el.addEventListener('touchend', (e) => {
+      const c = e.changedTouches[0], dx = c.clientX - sx, dy = c.clientY - sy;
+      if (Date.now() - t > 600 || Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+      if (!this.pop.hidden || !this.panel.hidden || !this.noteBox.hidden) return;
+      if ((doc || document).getSelection?.()?.toString()) return;
+      if (this.engine?.paged?.() === false) return;
+      const rtl = this.engine.dir?.() === 'rtl';
+      (dx < 0) !== rtl ? this.next() : this.prev();
+    }, { passive: true });
+  }
 
   async openVolume(v) {
     if (!v) return;
@@ -300,6 +344,8 @@ class Reader {
   }
   /** Chạm/bấm trong trang: mép trái/phải lật trang, giữa hiện/ẩn thanh điều khiển. */
   tap(xFrac) {
+    if (Date.now() - (this.noteClickedAt || 0) < 350) return; // vừa bấm vào highlight
+    if (!this.selBar.hidden) { this.hideSelection(); return; }
     if (!this.pop.hidden || !this.panel.hidden) { this.closeOverlays(); return; }
     this.placeMark(xFrac);
     if (this.engine.paged?.() !== false && xFrac < 0.28) { this.engine.dir?.() === 'rtl' ? this.next() : this.prev(); return; }
@@ -393,6 +439,7 @@ class Reader {
   }
 
   renderToc() {
+    if (this.ctx.notes && this.tocTab === 'notes') return this.renderNotes();
     if (this.markBtn && (this.tocTab === 'marks' || !this.engine.hasToc?.())) return this.renderMarks();
     const items = this.engine.toc?.() || [];
     const curHref = this.engine.currentTocHref?.();
@@ -408,9 +455,14 @@ class Reader {
   /** Đầu ngăn mục lục: có dấu trang thì thêm hai thẻ "Mục lục | Dấu trang". */
   tocHead(title) {
     const close = h('button', { class: 'r-btn', 'aria-label': 'Đóng', onclick: () => this.closeOverlays() }, '✕');
-    if (!this.markBtn || !this.engine.hasToc?.()) return h('div', { class: 'r-panel-head' }, h('b', {}, title), close);
+    const tabs = [];
+    if (this.engine.hasToc?.()) tabs.push(['toc', 'Mục lục']);
+    if (this.markBtn) tabs.push(['marks', `Dấu trang (${this.marks.length})`]);
+    if (this.ctx.notes) tabs.push(['notes', `Ghi chú (${this.notes.length})`]);
+    if (tabs.length < 2) return h('div', { class: 'r-panel-head' }, h('b', {}, title), close);
+    if (!tabs.some(([k]) => k === this.tocTab)) this.tocTab = tabs[0][0];
     const tab = (k, label) => h('button', { role: 'radio', 'aria-checked': this.tocTab === k ? 'true' : 'false', onclick: () => { this.tocTab = k; this.renderToc(); } }, label);
-    return h('div', { class: 'r-panel-head' }, h('div', { class: 'r-seg r-tabs', role: 'radiogroup' }, tab('toc', 'Mục lục'), tab('marks', `Dấu trang (${this.marks.length})`)), close);
+    return h('div', { class: 'r-panel-head' }, h('div', { class: 'r-seg r-tabs', role: 'radiogroup' }, ...tabs.map(([k, l]) => tab(k, l))), close);
   }
 
   renderMarks() {
@@ -482,14 +534,19 @@ class Reader {
       h('div', { class: 'r-pop-row' }, h('label', {}, 'Giãn dòng'), seg('lineHeight', [[1.3, 'Hẹp'], [1.5, 'Vừa'], [1.8, 'Rộng']])),
       h('div', { class: 'r-pop-row' }, h('label', {}, 'Lề'), seg('margin', [['narrow', 'Hẹp'], ['normal', 'Vừa'], ['wide', 'Rộng']])),
       h('div', { class: 'r-pop-row' }, h('label', {}, 'Căn đều'), seg('justify', [[true, 'Bật'], [false, 'Tắt']])));
-      if (eng === 'foliate' && !this.engine.fixed) rows.push(h('div', { class: 'r-pop-row' }, h('label', {}, 'Kiểu đọc'), seg(this.flowKey(), [['paginated', 'Lật trang'], ['scrolled', 'Cuộn']])));
+      if (eng === 'foliate' && !this.engine.fixed) rows.push(h('div', { class: 'r-pop-row' }, h('label', {}, 'Kiểu đọc'), seg(this.flowKey(), [['paginated', 'Lật trang'], ['scrolled', 'Cuộn']])),
+        h('div', { class: 'r-pop-row' }, h('label', {}, 'Chuyển trang'), seg('pageTurn', [['flip', 'Lật'], ['slide', 'Trượt'], ['none', 'Không']])));
     } else if (eng === 'comic') {
       rows.push(h('div', { class: 'r-pop-row' }, h('label', {}, 'Kiểu đọc'), seg('comicScroll', [[false, 'Lật trang'], [true, 'Cuộn dọc', 'Cuộn dọc liên tục (webtoon)']])));
       if (!p.comicScroll) rows.push(h('div', { class: 'r-pop-row' }, h('label', {}, 'Số trang'), seg('comicLayout', [['auto', 'Tự động'], ['single', '1 trang'], ['double', '2 trang']])),
         h('div', { class: 'r-pop-row' }, h('label', {}, 'Vừa'), seg('comicFit', [['page', 'Trang'], ['width', 'Chiều rộng']])));
-      rows.push(h('div', { class: 'r-pop-row' }, h('label', {}, 'Hướng'), seg('comicDir', [['ltr', 'Trái → phải'], ['rtl', 'Phải → trái', 'Manga']])));
+      rows.push(h('div', { class: 'r-pop-row' }, h('label', {}, 'Hướng'), seg('comicDir', [['ltr', 'Trái → phải'], ['rtl', 'Phải → trái', 'Manga']])),
+        h('div', { class: 'r-pop-row' }, h('label', {}, 'Chuyển trang'), seg('pageTurn', [['flip', 'Lật'], ['slide', 'Trượt'], ['none', 'Không']])));
     } else if (eng === 'pdf') {
       rows.push(h('div', { class: 'r-pop-row' }, h('label', {}, 'Kiểu đọc'), seg('pdfFlow', [['scrolled', 'Cuộn'], ['paginated', 'Từng trang']])),
+        h('div', { class: 'r-pop-row' }, h('label', {}, 'Chuyển trang'), seg('pageTurn', [['flip', 'Lật'], ['slide', 'Trượt'], ['none', 'Không']])),
+        h('div', { class: 'r-pop-row' }, h('label', {}, 'Vừa khung'), seg('pdfFit', [['width', 'Chiều ngang'], ['page', 'Cả trang']])),
+        h('div', { class: 'r-pop-row' }, h('label', {}, 'Cắt lề trắng'), seg('pdfCrop', [[true, 'Bật'], [false, 'Tắt']])),
         h('div', { class: 'r-pop-row r-size' },
           h('button', { class: 'r-btn big', 'aria-label': 'Thu nhỏ', onclick: () => this.zoom(-1) }, '−'),
           h('button', { class: 'r-btn text', onclick: () => this.zoom(0), title: 'Vừa khung (Ctrl+0)' }, Math.round(p.pdfZoom * 100) + '%'),
@@ -505,6 +562,7 @@ class Reader {
       this.info.next ? { label: `Vol sau: ${this.info.next.title} ›`, run: () => this.openVolume(this.info.next) } : null,
       this.ctx.mobile ? null : { label: 'Toàn màn hình (F11)', run: () => this.fullscreen() },
       this.ctx.mobile ? null : { label: 'Mở bằng ứng dụng mặc định', run: () => this.openExternal() },
+      this.ctx.notes && this.book.id >= 0 ? { label: '✎ Ghi chú trang này', run: () => this.openNoteEditor(null, { locator: this.engine.noteLocator?.() ?? this.loc.locator ?? null, excerpt: '' }) } : null,
       this.book.id < 0 ? null : { label: 'Đánh dấu đã đọc', run: async () => { await this.ctx.call('set_read_status', { ids: [this.book.id], status: 'read' }).catch(this.ctx.fail); this.changed = false; this.ctx.toast('Đã đánh dấu đã đọc.'); } },
       this.book.id < 0 ? null : '-',
       this.book.id < 0 ? null : { label: 'Xoá vào Thùng rác… (Delete)', danger: true, run: () => this.deleteBook() },
@@ -555,6 +613,187 @@ class Reader {
     if (label !== this.lastPreview) this.preview.replaceChildren(...this.engine.previewContent?.(v) || [h('span', {}, label)]);
     this.lastPreview = label;
     this.preview.style.left = clamp(e.clientX - this.preview.offsetWidth / 2, 8, innerWidth - this.preview.offsetWidth - 8) + 'px';
+  }
+
+
+  // ---------------------------------------------------------------- ghi chú + trích đoạn
+  injectNoteCss() {
+    if (document.getElementById('r-note-css')) return;
+    const st = document.createElement('style');
+    st.id = 'r-note-css';
+    st.textContent = `
+      .r-selbar{position:absolute;z-index:60;display:flex;gap:6px;align-items:center;padding:7px 9px;border-radius:14px;
+        background:rgba(9,24,43,.94);border:1px solid rgba(232,182,76,.45);box-shadow:0 10px 30px rgba(0,0,0,.45);transform:translate(-50%,-115%)}
+      .r-selbar[hidden],.r-notebox[hidden]{display:none}
+      .r-selbar .dot{width:26px;height:26px;border-radius:50%;border:2px solid rgba(255,255,255,.35);cursor:pointer;padding:0}
+      .r-selbar .dot:active{transform:scale(.9)}
+      .r-selbar button.lbl{background:none;border:0;color:#f7ecd2;font:inherit;font-size:14px;cursor:pointer;padding:4px 6px;white-space:nowrap}
+      .r-notebox{position:absolute;z-index:61;left:50%;top:50%;transform:translate(-50%,-50%);width:min(440px,92vw);
+        background:#0b2138;color:#f7ecd2;border:1px solid rgba(232,182,76,.5);border-radius:18px;padding:16px;
+        box-shadow:0 24px 60px rgba(0,0,0,.55);display:flex;flex-direction:column;gap:10px}
+      .r-notebox .ex{border-left:3px solid #e8b64c;padding:2px 0 2px 10px;font-style:italic;opacity:.92;max-height:110px;overflow:auto}
+      .r-notebox textarea{width:100%;box-sizing:border-box;min-height:84px;resize:vertical;border-radius:12px;border:1px solid rgba(247,236,210,.3);
+        background:rgba(255,255,255,.06);color:inherit;font:inherit;padding:10px}
+      .r-notebox .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+      .r-notebox .dot{width:24px;height:24px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0}
+      .r-notebox .dot[aria-checked="true"]{border-color:#f7ecd2;transform:scale(1.12)}
+      .r-notebox .btn{border:1px solid rgba(247,236,210,.35);background:rgba(255,255,255,.07);color:inherit;border-radius:10px;padding:8px 14px;cursor:pointer;font:inherit}
+      .r-notebox .btn.primary{background:linear-gradient(180deg,#f0c96a,#dfa93c);color:#14263f;border-color:transparent;font-weight:600}
+      .r-notebox .btn.danger{color:#ff9d9d;margin-right:auto}
+      .r-notebox .btn[aria-pressed="true"]{background:rgba(232,182,76,.28);border-color:#e8b64c}
+      .r-note-row{display:flex;align-items:stretch;gap:2px}
+      .r-note-row .r-toc-item{flex:1;text-align:left}
+      .r-note-ex{display:block;font-style:italic;opacity:.85}
+      .r-note-txt{display:block;margin-top:2px}
+      .r-note-pin{flex:none;background:none;border:0;cursor:pointer;font-size:16px;padding:0 6px;opacity:.45;filter:grayscale(1)}
+      .r-note-pin.on{opacity:1;filter:none}
+      .r-flip-shade{position:absolute;inset:0;pointer-events:none;z-index:5;opacity:0}
+      .reader.turn-flip-next .r-stage,.reader.turn-flip-prev .r-stage{transform-origin:50% 50%}
+      .reader.turn-flip-next .r-stage{animation:rFlipNext .34s ease-out}
+      .reader.turn-flip-prev .r-stage{animation:rFlipPrev .34s ease-out}
+      .reader.turn-slide-next .r-stage{animation:rSlideNext .28s ease-out}
+      .reader.turn-slide-prev .r-stage{animation:rSlidePrev .28s ease-out}
+      .reader.turn-flip-next .r-flip-shade{background:linear-gradient(90deg,transparent 55%,rgba(0,0,0,.28) 82%,rgba(255,240,200,.20));animation:rShade .34s ease-out}
+      .reader.turn-flip-prev .r-flip-shade{background:linear-gradient(270deg,transparent 55%,rgba(0,0,0,.28) 82%,rgba(255,240,200,.20));animation:rShade .34s ease-out}
+      @keyframes rFlipNext{0%{transform:perspective(1400px) rotateY(7deg) translateX(14px);opacity:.55}100%{transform:none;opacity:1}}
+      @keyframes rFlipPrev{0%{transform:perspective(1400px) rotateY(-7deg) translateX(-14px);opacity:.55}100%{transform:none;opacity:1}}
+      @keyframes rSlideNext{0%{transform:translateX(46px);opacity:.4}100%{transform:none;opacity:1}}
+      @keyframes rSlidePrev{0%{transform:translateX(-46px);opacity:.4}100%{transform:none;opacity:1}}
+      @keyframes rShade{0%{opacity:1}100%{opacity:0}}
+      .pdf-text{position:absolute;inset:0;overflow:hidden;line-height:1;text-align:initial}
+      .pdf-text span{position:absolute;color:transparent;white-space:pre;transform-origin:0 0;cursor:text}
+      .pdf-text ::selection{background:rgba(232,182,76,.45)}
+      .pdf-hl{position:absolute;border-radius:3px;pointer-events:auto;cursor:pointer;mix-blend-mode:multiply}
+    `;
+    document.head.append(st);
+  }
+
+  /** Thanh nổi khi bôi chọn đoạn văn: chấm màu = đánh dấu ngay, "✎ Note" = ghi chú kèm trích đoạn. */
+  showSelection({ excerpt, locator, x, y }) {
+    if (!this.ctx.notes || this.book.id < 0 || !excerpt?.trim()) return;
+    this.pendingSel = { excerpt: excerpt.trim(), locator };
+    const dots = Object.entries(NOTE_COLORS).map(([c, hex]) =>
+      h('button', { class: 'dot', style: `background:${hex}`, title: 'Đánh dấu', 'aria-label': 'Đánh dấu màu ' + c,
+        onpointerdown: (e) => e.preventDefault(),
+        onclick: () => this.saveNote({ ...this.pendingSel, note: '', color: c }) }));
+    this.selBar.replaceChildren(...dots,
+      h('button', { class: 'lbl', onpointerdown: (e) => e.preventDefault(),
+        onclick: () => { const d = this.pendingSel; this.hideSelection(); this.openNoteEditor(null, d); } }, '✎ Note'));
+    this.selBar.hidden = false;
+    const r = this.root.getBoundingClientRect();
+    this.selBar.style.left = clamp(x - r.left, 110, r.width - 110) + 'px';
+    this.selBar.style.top = Math.max(64, y - r.top) + 'px';
+  }
+  hideSelection() { this.selBar.hidden = true; this.pendingSel = null; }
+
+  async saveNote({ locator, excerpt, note, color }) {
+    try {
+      const n = await this.ctx.call('note_add', {
+        id: this.book.id, locator: locator ?? null, progress: this.loc.fraction,
+        excerpt: excerpt || '', note: note || '', color: color || 'gold',
+      });
+      this.notes = [...this.notes, n];
+      this.sortNotes();
+      this.engine.applyNotes?.(this.notes);
+      this.hideSelection();
+      this.ctx.toast(note ? 'Đã lưu ghi chú.' : 'Đã đánh dấu đoạn này.');
+      if (!this.panel.hidden && this.tocTab === 'notes') this.renderNotes();
+    } catch (e) { this.ctx.fail(e); }
+  }
+  sortNotes() { this.notes.sort((a, b) => (b.pinned - a.pinned) || (a.progress - b.progress) || (a.created_at - b.created_at)); }
+
+  /** Hộp sửa ghi chú: note có sẵn, hoặc bản nháp từ đoạn bôi chọn / trang hiện tại. */
+  openNoteEditor(note, draft) {
+    this.noteClickedAt = Date.now();
+    let color = note?.color || draft?.color || 'gold';
+    let pinned = !!note?.pinned;
+    const area = h('textarea', { placeholder: 'Viết ghi chú…', 'aria-label': 'Nội dung ghi chú' });
+    area.value = note?.note || '';
+    const excerpt = note?.excerpt || draft?.excerpt || '';
+    const dots = h('div', { class: 'row', role: 'radiogroup', 'aria-label': 'Màu đánh dấu' },
+      ...Object.entries(NOTE_COLORS).map(([c, hex]) => h('button', {
+        class: 'dot', style: `background:${hex}`, role: 'radio', 'aria-checked': String(c === color), 'aria-label': 'Màu ' + c,
+        onclick: (e) => { color = c; [...dots.children].forEach((d) => d.setAttribute('aria-checked', String(d === e.currentTarget))); },
+      })));
+    const pinBtn = h('button', { class: 'btn', 'aria-pressed': String(pinned), onclick: () => { pinned = !pinned; pinBtn.setAttribute('aria-pressed', String(pinned)); pinBtn.textContent = pinned ? '📌 Đã ghim' : '📌 Ghim'; } },
+      pinned ? '📌 Đã ghim' : '📌 Ghim');
+    const close = () => { this.noteBox.hidden = true; this.noteBox.replaceChildren(); };
+    const save = async () => {
+      try {
+        if (note) {
+          const u = await this.ctx.call('note_update', { uid: note.uid, note: area.value, color, pinned });
+          if (u) this.notes = this.notes.map((x) => (x.uid === u.uid ? u : x));
+        } else {
+          const n = await this.ctx.call('note_add', {
+            id: this.book.id, locator: draft?.locator ?? null, progress: this.loc.fraction,
+            excerpt, note: area.value, color,
+          });
+          if (pinned) { const u = await this.ctx.call('note_update', { uid: n.uid, note: area.value, color, pinned }); this.notes.push(u || n); }
+          else this.notes.push(n);
+        }
+        this.sortNotes();
+        this.engine.applyNotes?.(this.notes);
+        close();
+        this.ctx.toast('Đã lưu ghi chú.');
+        if (!this.panel.hidden && this.tocTab === 'notes') this.renderNotes();
+      } catch (e) { this.ctx.fail(e); }
+    };
+    const del = note ? h('button', { class: 'btn danger', onclick: async () => {
+      try {
+        await this.ctx.call('note_remove', { uid: note.uid });
+        this.notes = this.notes.filter((x) => x.uid !== note.uid);
+        this.engine.applyNotes?.(this.notes);
+        close();
+        this.ctx.toast('Đã xoá ghi chú.');
+        if (!this.panel.hidden && this.tocTab === 'notes') this.renderNotes();
+      } catch (e) { this.ctx.fail(e); }
+    } }, 'Xoá') : null;
+    this.noteBox.replaceChildren(
+      h('b', {}, note ? 'Ghi chú' : 'Ghi chú mới'),
+      excerpt ? h('div', { class: 'ex', style: `border-color:${noteColor(color)}` }, excerpt) : null,
+      area,
+      h('div', { class: 'row' }, dots, pinBtn),
+      h('div', { class: 'row' }, del,
+        h('button', { class: 'btn', onclick: close }, 'Huỷ'),
+        h('button', { class: 'btn primary', onclick: save }, 'Lưu')));
+    this.noteBox.hidden = false;
+    setTimeout(() => area.focus(), 0);
+  }
+
+  renderNotes() {
+    this.sortNotes();
+    const rows = this.notes.map((n) => h('li', { class: 'r-note-row' },
+      h('button', { class: 'r-toc-item', onclick: () => this.goToNote(n) },
+        h('span', { style: `border-left:3px solid ${noteColor(n.color)};padding-left:8px;display:block` },
+          n.excerpt ? h('span', { class: 'r-note-ex' }, n.excerpt.length > 140 ? n.excerpt.slice(0, 140) + '…' : n.excerpt) : null,
+          n.note ? h('span', { class: 'r-note-txt' }, n.note) : null,
+          !n.excerpt && !n.note ? h('span', {}, 'Đánh dấu') : null),
+        h('span', { class: 'muted' }, pct(n.progress))),
+      h('button', { class: 'r-note-pin' + (n.pinned ? ' on' : ''), title: n.pinned ? 'Bỏ ghim' : 'Ghim lên đầu',
+        'aria-label': n.pinned ? 'Bỏ ghim' : 'Ghim lên đầu',
+        onclick: async () => {
+          try {
+            const u = await this.ctx.call('note_update', { uid: n.uid, note: n.note, color: n.color, pinned: !n.pinned });
+            if (u) this.notes = this.notes.map((x) => (x.uid === u.uid ? u : x));
+            this.renderNotes();
+          } catch (e) { this.ctx.fail(e); }
+        } }, '📌'),
+      h('button', { class: 'r-btn r-mark-del', 'aria-label': 'Sửa ghi chú', onclick: () => this.openNoteEditor(n) }, '✎')));
+    this.panel.replaceChildren(this.tocHead('Ghi chú'),
+      h('div', { class: 'r-panel-body' },
+        h('div', { class: 'pad-s' }, h('button', { class: 'btn', onclick: () => this.openNoteEditor(null, { locator: this.engine.noteLocator?.() ?? this.loc.locator ?? null, excerpt: '' }) }, '✎ Ghi chú trang này')),
+        rows.length ? h('ol', { class: 'r-toc' }, ...rows)
+          : h('p', { class: 'muted pad-s' }, 'Chưa có ghi chú. Bôi chọn một đoạn văn rồi chọn màu để đánh dấu, hoặc bấm ✎ Note để ghi chú kèm trích đoạn. Ghim 📌 để đưa ghi chú quan trọng lên đầu.')));
+  }
+
+  goToNote(n) {
+    this.closeOverlays();
+    const loc = n.locator || '';
+    if (/^epubcfi\(/.test(loc)) this.engine.goTo(loc);
+    else if (loc.startsWith('pdf:')) this.engine.seek(+loc.split(':')[1] || 0, true);
+    else if (parsePage(loc) != null) this.engine.seek(parsePage(loc), true);
+    else if (loc.startsWith('scroll:')) this.engine.seek(+loc.slice(7) || 0, true);
+    else this.engine.seek(n.progress, true);
   }
 
   // ---------------------------------------------------------------- đóng
@@ -625,6 +864,16 @@ class FoliateEngine {
       detail.data = Promise.resolve(detail.data).catch((e) => { console.warn('Không tải được', detail.name, e); return ''; });
     });
     view.addEventListener('load', (e) => this.onLoad(e.detail));
+    // Đánh dấu trích đoạn: foliate vẽ highlight qua overlayer khi annotation được thêm.
+    const { Overlayer } = await import(FOLIATE + 'overlayer.js').catch(() => ({}));
+    view.addEventListener('draw-annotation', (e) => {
+      if (Overlayer) e.detail.draw(Overlayer.highlight, { color: noteColor(e.detail.annotation.color) });
+    });
+    view.addEventListener('create-overlay', () => this.applyNotes(this.r.notes));
+    view.addEventListener('show-annotation', (e) => {
+      const n = this.r.notes.find((x) => x.locator === e.detail.value);
+      if (n) this.r.openNoteEditor(n);
+    });
     view.addEventListener('relocate', (e) => this.onRelocate(e.detail));
     view.addEventListener('external-link', (e) => { e.preventDefault(); });
     this.apply(this.r.prefs);
@@ -633,8 +882,14 @@ class FoliateEngine {
     if (!this.last) this.onRelocate(view.lastLocation || { fraction: 0 });
   }
 
-  onLoad({ doc }) {
+  onLoad({ doc, index }) {
     doc.addEventListener('keydown', (e) => this.r.key(e));
+    this.r.attachSwipe(doc, doc);
+    // Bôi chọn đoạn văn → thanh Đánh dấu / Note. Chờ chuột/ngón tay thả ra mới hiện.
+    const check = () => setTimeout(() => this.checkSelection(doc, index), 30);
+    doc.addEventListener('mouseup', check);
+    doc.addEventListener('touchend', check);
+    doc.addEventListener('keyup', (e) => { if (e.shiftKey) check(); });
     doc.addEventListener('click', (e) => {
       if (e.defaultPrevented || e.target.closest?.('a[href]')) return;
       if (doc.getSelection()?.toString()) return;
@@ -703,6 +958,44 @@ class FoliateEngine {
     }
   }
   clearSearch() { this.view?.clearSearch(); }
+
+  checkSelection(doc, index) {
+    const sel = doc.getSelection?.();
+    const text = sel?.toString().trim();
+    if (!text || !sel.rangeCount) { if (!this.r.selBar.hidden) this.r.hideSelection(); return; }
+    const range = sel.getRangeAt(0);
+    let cfi = null;
+    try { cfi = this.view.getCFI(index, range); } catch { /* sách fixed-layout */ }
+    const rect = range.getBoundingClientRect();
+    const frame = doc.defaultView?.frameElement?.getBoundingClientRect();
+    const sx = frame ? frame.width / doc.defaultView.innerWidth : 1;
+    const sy = frame ? frame.height / doc.defaultView.innerHeight : 1;
+    this.r.showSelection({
+      excerpt: text, locator: cfi,
+      x: (frame?.left || 0) + (rect.left + rect.width / 2) * sx,
+      y: (frame?.top || 0) + rect.top * sy,
+    });
+  }
+
+  /** Vẽ lại toàn bộ highlight ghi chú; xoá những cái đã bị xoá/đổi màu. */
+  applyNotes(notes) {
+    if (!this.view) return;
+    this.applied ??= new Map();
+    const want = new Map((notes || []).filter((n) => /^epubcfi\(/.test(n.locator || '')).map((n) => [n.uid, n]));
+    for (const [uid, old] of this.applied) {
+      if (!want.has(uid) || want.get(uid).color !== old.color) {
+        this.view.deleteAnnotation?.({ value: old.locator });
+        this.applied.delete(uid);
+      }
+    }
+    for (const n of want.values()) {
+      if (!this.applied.has(n.uid)) {
+        this.applied.set(n.uid, n);
+        this.view.addAnnotation({ value: n.locator, color: n.color, uid: n.uid }).catch(() => {});
+      }
+    }
+  }
+  noteLocator() { return this.last?.cfi ?? null; }
 
   destroy() { this.view?.close(); this.view?.remove(); }
 }
@@ -802,6 +1095,7 @@ class ComicEngine {
   previewLabel(v) { return `Trang ${Math.round(v) + 1}`; }
   previewContent(v) { const i = Math.round(v); return [h('img', { src: this.url(i), alt: '', class: 'r-thumb' }), h('span', {}, `Trang ${i + 1} / ${this.count}`)]; }
   paged() { return !this.scroll; }
+  noteLocator() { return 'page:' + this.i; }
   dir() { return this.r.prefs.comicDir; }
   ownsKey(e) { return this.scroll && ['ArrowDown', 'ArrowUp'].includes(e.key); }
 
@@ -933,7 +1227,7 @@ class PdfEngine {
   constructor(r) { this.r = r; this.i = 0; this.rendered = new Map(); this.sizes = []; }
 
   async open(locator, progress) {
-    const lib = await pdfjs();
+    const lib = (this.lib = await pdfjs());
     const url = this.r.base + 'file';
     // Khúc đầu cho biết tổng dung lượng; phần còn lại pdf.js tự xin theo Range khi cần.
     const head = await fetch(url, { headers: { Range: 'bytes=0-262143' } });
@@ -980,22 +1274,100 @@ class PdfEngine {
     this.r.stage.addEventListener('wheel', this.onWheel, { passive: false });
     this.onResize = debounce(() => this.layout(), 150);
     addEventListener('resize', this.onResize);
+    this.attachPinch();
     this.outline = await this.loadOutline().catch(() => []);
     this.apply(this.r.prefs);
   }
 
   scrolled() { return this.r.prefs.pdfFlow === 'scrolled'; }
+
+  /** Chụm hai ngón phóng to/thu nhỏ; chạm đúp về vừa khung (hoặc phóng 2x). Khi đã phóng,
+   *  kéo cuộn xem phần còn lại bằng cuộn gốc của khung. */
+  attachPinch() {
+    const stage = this.r.stage;
+    let dist = 0, baseZoom = 1, lastTap = 0;
+    const d2 = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    stage.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 2) { dist = d2(e.touches); baseZoom = this.r.prefs.pdfZoom; }
+    }, { passive: true });
+    stage.addEventListener('touchmove', (e) => {
+      if (e.touches.length === 2 && dist > 0) {
+        e.preventDefault();
+        const z = clamp(baseZoom * (d2(e.touches) / dist), 0.5, 5);
+        if (this.wrap) this.wrap.style.transform = `scale(${z / this.r.prefs.pdfZoom})`;
+        this.pinchZoom = z;
+      }
+    }, { passive: false });
+    stage.addEventListener('touchend', (e) => {
+      if (this.pinchZoom != null && e.touches.length < 2) {
+        this.r.prefs.pdfZoom = +this.pinchZoom.toFixed(3);
+        this.pinchZoom = null;
+        if (this.wrap) this.wrap.style.transform = '';
+        this.r.applyPrefs();
+        return;
+      }
+      if (e.touches.length === 0 && e.changedTouches.length === 1 && !getSelection().toString()) {
+        const now = Date.now();
+        if (now - lastTap < 320) {
+          this.r.prefs.pdfZoom = this.r.prefs.pdfZoom > 1.05 ? 1 : 2;
+          this.r.applyPrefs();
+          lastTap = 0;
+        } else lastTap = now;
+      }
+    }, { passive: true });
+  }
   fitsVertically() { return this.r.stage.scrollHeight <= this.r.stage.clientHeight + 2; }
   size(j) { return this.sizes[j] || this.base; }
 
   apply() { this.layout(); }
 
-  /** Chiều rộng hiển thị (CSS px) của trang j. */
+  /** Khung nội dung sau cắt lề (điểm PDF, gốc trên-trái); chưa biết thì ước lượng theo trang đã đo. */
+  cropOf(j) {
+    if (!this.r.prefs.pdfCrop) return null;
+    return this.crops?.get(j) || this.cropEst || null;
+  }
+  dispSize(j) {
+    const sz = this.size(j), c = this.cropOf(j);
+    return c ? { w: c.w, h: c.h } : sz;
+  }
+
+  /** Đo khung chữ của trang từ text layer để cắt lề trắng (PDF Letter đọc trên điện thoại chữ to hơn).
+   *  Chỉ cắt tối đa 18% mỗi phía; trang scan không có chữ thì giữ nguyên. */
+  async measureCrop(page, j) {
+    this.crops ??= new Map();
+    if (this.crops.has(j)) return this.crops.get(j);
+    const vp = page.getViewport({ scale: 1 });
+    let box = null;
+    try {
+      const tc = await page.getTextContent();
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      for (const it of tc.items) {
+        if (!it.str?.trim()) continue;
+        const [, , , , e, f] = it.transform;
+        const hgt = it.height || Math.abs(it.transform[3]) || 10;
+        x0 = Math.min(x0, e); x1 = Math.max(x1, e + (it.width || 0));
+        y0 = Math.min(y0, vp.height - f - hgt); y1 = Math.max(y1, vp.height - f + hgt * 0.35);
+      }
+      if (x1 > x0 && y1 > y0) {
+        const pad = 16, mx = vp.width * 0.18, my = vp.height * 0.18;
+        const cx0 = clamp(x0 - pad, 0, mx), cy0 = clamp(y0 - pad, 0, my);
+        const cx1 = clamp(x1 + pad, vp.width - mx, vp.width), cy1 = clamp(y1 + pad, vp.height - my, vp.height);
+        if (cx1 - cx0 > vp.width * 0.5 && cy1 - cy0 > vp.height * 0.5) box = { x: cx0, y: cy0, w: cx1 - cx0, h: cy1 - cy0 };
+      }
+    } catch { /* không đo được thì không cắt */ }
+    this.crops.set(j, box);
+    if (box && !this.cropEst) this.cropEst = box;
+    return box;
+  }
+
+  /** Chiều rộng hiển thị (CSS px) của trang j: mặc định vừa chiều ngang lấp khung điện thoại,
+   *  chọn "Cả trang" thì thu cả trang vào một màn hình. */
   cssWidth(j) {
-    const s = this.r.stage, sz = this.size(j), z = this.r.prefs.pdfZoom;
-    const availW = s.clientWidth - 48, availH = s.clientHeight - (this.scrolled() ? 24 : 32);
+    const s = this.r.stage, sz = this.dispSize(j), z = this.r.prefs.pdfZoom;
+    const availW = s.clientWidth - (this.r.ctx.phone ? 12 : 48);
+    const availH = s.clientHeight - (this.scrolled() ? 16 : 24);
     const fitW = Math.min(availW, 1100);
-    const w = this.scrolled() ? fitW : Math.min(availW, availH * (sz.w / sz.h));
+    const w = this.scrolled() || this.r.prefs.pdfFit === 'width' ? fitW : Math.min(availW, availH * (sz.w / sz.h));
     return Math.max(120, w * z);
   }
 
@@ -1009,7 +1381,7 @@ class PdfEngine {
     if (this.scrolled()) {
       for (let j = 0; j < this.count; j++) wrap.append(this.slot(j));
       this.r.stage.replaceChildren(wrap);
-      this.io = new IntersectionObserver((ents) => { for (const en of ents) if (en.isIntersecting) this.render(+en.target.dataset.i); }, { root: this.r.stage, rootMargin: '120% 0px' });
+      this.io = new IntersectionObserver((ents) => { for (const en of ents) if (en.isIntersecting) this.render(+en.target.dataset.i); }, { root: this.r.stage, rootMargin: '220% 0px' });
       [...wrap.children].forEach((c) => this.io.observe(c));
       if (this.onScroll) this.r.stage.removeEventListener('scroll', this.onScroll);
       this.onScroll = () => this.trackScroll();
@@ -1024,7 +1396,7 @@ class PdfEngine {
   }
 
   slot(j) {
-    const w = this.cssWidth(j), sz = this.size(j);
+    const w = this.cssWidth(j), sz = this.dispSize(j);
     return h('div', { class: 'pdf-page', 'data-i': j, style: `width:${w}px;height:${(w * sz.h) / sz.w}px` }, h('span', { class: 'pdf-num' }, String(j + 1)));
   }
 
@@ -1037,19 +1409,23 @@ class PdfEngine {
       const page = await this.doc.getPage(j + 1);
       const vp1 = page.getViewport({ scale: 1 });
       if (!this.sizes[j]) { this.sizes[j] = { w: vp1.width, h: vp1.height }; }
-      const w = this.cssWidth(j), hgt = (w * vp1.height) / vp1.width;
+      const crop = this.r.prefs.pdfCrop ? await this.measureCrop(page, j) : null;
+      const dw = crop ? crop.w : vp1.width, dh = crop ? crop.h : vp1.height;
+      const w = this.cssWidth(j), hgt = (w * dh) / dw;
       el.style.width = w + 'px'; el.style.height = hgt + 'px';
       const dpr = Math.min(devicePixelRatio || 1, 2);
-      let scale = (w / vp1.width) * dpr;
+      let scale = (w / dw) * dpr;
       const maxPx = 16e6; // giới hạn điểm ảnh mỗi trang để RAM không phình
-      if (vp1.width * vp1.height * scale * scale > maxPx) scale = Math.sqrt(maxPx / (vp1.width * vp1.height));
-      const vp = page.getViewport({ scale });
-      const canvas = h('canvas', { width: Math.floor(vp.width), height: Math.floor(vp.height), 'aria-label': `Trang ${j + 1}` });
+      if (dw * dh * scale * scale > maxPx) scale = Math.sqrt(maxPx / (dw * dh));
+      const vp = page.getViewport({ scale, offsetX: crop ? -crop.x * scale : 0, offsetY: crop ? -crop.y * scale : 0 });
+      const canvas = h('canvas', { width: Math.floor(dw * scale), height: Math.floor(dh * scale), 'aria-label': `Trang ${j + 1}` });
       entry.task = page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport: vp });
       await entry.task.promise;
       if (this.rendered.get(j) !== entry) return;
       el.replaceChildren(canvas);
       el.classList.add('done');
+      this.textLayer(page, el, j, w, hgt, crop).catch(() => {});
+      this.paintHighlights(el, j);
       this.evict(j);
     } catch (e) {
       if (e?.name !== 'RenderingCancelledException') { console.warn('PDF trang', j + 1, e); el.replaceChildren(h('span', { class: 'pdf-num' }, `Không vẽ được trang ${j + 1}`)); }
@@ -1170,6 +1546,64 @@ class PdfEngine {
     }
   }
 
+  /** Lớp chữ trong suốt trên canvas để bôi chọn trích đoạn như sách chữ. PDF scan ảnh thì không có chữ. */
+  async textLayer(page, el, j, w, hgt, crop) {
+    if (!this.lib?.TextLayer) return;
+    const dw = crop ? crop.w : page.getViewport({ scale: 1 }).width;
+    const scale = w / dw;
+    const vp = page.getViewport({ scale, offsetX: crop ? -crop.x * scale : 0, offsetY: crop ? -crop.y * scale : 0 });
+    const div = h('div', { class: 'pdf-text', 'data-i': j });
+    div.style.setProperty('--scale-factor', vp.scale);
+    el.append(div);
+    const tl = new this.lib.TextLayer({ textContentSource: page.streamTextContent(), container: div, viewport: vp });
+    await tl.render();
+    const check = () => setTimeout(() => this.checkSelection(el, j), 30);
+    div.addEventListener('mouseup', check);
+    div.addEventListener('touchend', check);
+  }
+
+  checkSelection(el, j) {
+    const sel = getSelection();
+    const text = sel?.toString().trim();
+    if (!text || !sel.rangeCount || !el.contains(sel.anchorNode)) {
+      if (!this.r.selBar.hidden) this.r.hideSelection();
+      return;
+    }
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    const f = (v) => clamp(v, 0, 1).toFixed(4);
+    // Lưu theo tỉ lệ trang gốc (chưa cắt) để bật/tắt cắt lề highlight vẫn khớp.
+    const sz = this.size(j), c = this.cropOf(j);
+    const fx = (px) => c ? (c.x + ((px - box.left) / box.width) * c.w) / sz.w : (px - box.left) / box.width;
+    const fy = (py) => c ? (c.y + ((py - box.top) / box.height) * c.h) / sz.h : (py - box.top) / box.height;
+    const locator = `pdf:${j}:${f(fx(rect.left))},${f(fy(rect.top))},${f(fx(rect.right))},${f(fy(rect.bottom))}`;
+    this.r.showSelection({ excerpt: text, locator, x: rect.left + rect.width / 2, y: rect.top });
+  }
+
+  /** Vẽ highlight ghi chú của trang j theo vùng tỉ lệ đã lưu; bấm vào mở ghi chú. */
+  paintHighlights(el, j) {
+    el.querySelectorAll('.pdf-hl').forEach((x) => x.remove());
+    for (const n of this.r.notes || []) {
+      const m = /^pdf:(\d+):([\d.]+),([\d.]+),([\d.]+),([\d.]+)$/.exec(n.locator || '');
+      if (!m || +m[1] !== j) continue;
+      const sz = this.size(j), c = this.cropOf(j);
+      const px = (v) => c ? ((v * sz.w - c.x) / c.w) * 100 : v * 100;
+      const py = (v) => c ? ((v * sz.h - c.y) / c.h) * 100 : v * 100;
+      const hl = h('div', { class: 'pdf-hl', title: n.note || n.excerpt || 'Ghi chú',
+        style: `left:${px(+m[2])}%;top:${py(+m[3])}%;width:${px(+m[4]) - px(+m[2])}%;height:${py(+m[5]) - py(+m[3])}%;background:${noteColor(n.color)}55`,
+        onclick: (e) => { e.stopPropagation(); this.r.openNoteEditor(n); } });
+      el.append(hl);
+    }
+  }
+  applyNotes() {
+    if (!this.wrap) return;
+    [...this.wrap.children].forEach((el) => {
+      const j = this.scrolled() ? +el.dataset.i : this.i;
+      if (el.classList.contains('done')) this.paintHighlights(el, j);
+    });
+  }
+  noteLocator() { return 'page:' + this.i; }
+
   destroy() {
     this.io?.disconnect();
     this.rendered.forEach(({ task }) => task?.cancel?.());
@@ -1198,6 +1632,14 @@ class TextEngine {
     this.r.stage.addEventListener('scroll', this.onScroll, { passive: true });
     this.onClick = (e) => { if (!getSelection().toString()) this.r.toggleChrome(); };
     this.r.stage.addEventListener('click', this.onClick);
+    const check = () => setTimeout(() => {
+      const sel = getSelection(), text = sel?.toString().trim();
+      if (!text || !sel.rangeCount) { if (!this.r.selBar.hidden) this.r.hideSelection(); return; }
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      this.r.showSelection({ excerpt: text, locator: 'scroll:' + (this.r.stage.scrollTop / this.max()).toFixed(5), x: rect.left + rect.width / 2, y: rect.top });
+    }, 30);
+    this.r.stage.addEventListener('mouseup', check);
+    this.r.stage.addEventListener('touchend', check);
     const f = locator?.startsWith('scroll:') ? +locator.slice(7) : progress || 0;
     setTimeout(() => { this.seek(f); this.report(); }, 0);
   }
@@ -1208,6 +1650,7 @@ class TextEngine {
     Object.assign(this.col.style, { fontSize: (p.fontScale / 100) * 19 + 'px', fontFamily: font, lineHeight: p.lineHeight, textAlign: p.justify ? 'justify' : 'start', paddingInline: MARGINS[p.margin] });
   }
   paged() { return false; }
+  noteLocator() { return 'scroll:' + (this.r.stage.scrollTop / this.max()).toFixed(5); }
   next() { this.r.stage.scrollBy({ top: this.r.stage.clientHeight * 0.9, behavior: 'smooth' }); }
   prev() { this.r.stage.scrollBy({ top: -this.r.stage.clientHeight * 0.9, behavior: 'smooth' }); }
   seek(f) { this.r.stage.scrollTop = clamp(f, 0, 1) * this.max(); }

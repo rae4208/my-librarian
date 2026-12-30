@@ -95,6 +95,20 @@ pub struct MarksResponse {
     pub marks: Vec<WorthMark>,
 }
 
+/// `POST /api/v1/notes`: thiết bị gửi mọi ghi chú/trích đoạn của nó; máy tính gộp
+/// (cùng uid, `updated_at` mới hơn thắng, xoá mềm đi kèm) rồi trả toàn bộ ghi chú của máy tính.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NotesRequest {
+    #[serde(default)]
+    pub notes: Vec<crate::notes::Note>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NotesResponse {
+    #[serde(default)]
+    pub notes: Vec<crate::notes::Note>,
+}
+
 /// Nội dung mã QR ghép nối (I3-02).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PairQr {

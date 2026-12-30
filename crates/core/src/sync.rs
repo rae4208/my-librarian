@@ -693,6 +693,13 @@ fn route(sh: &Shared, req: &mut tiny_http::Request) -> Result<Resp> {
             };
             Ok(json_resp(200, &MarksResponse { marks: merge_marks(&conn, &m.marks)? }))
         }
+        (tiny_http::Method::Post, "notes") => {
+            let Ok(m) = serde_json::from_str::<NotesRequest>(&body(req)?) else {
+                return Ok(err_resp(400, "Yêu cầu sai"));
+            };
+            crate::notes::merge(&conn, &m.notes)?;
+            Ok(json_resp(200, &NotesResponse { notes: crate::notes::all(&conn)? }))
+        }
         (tiny_http::Method::Get, r) if r.starts_with("books/") => {
             let mut parts = r["books/".len()..].split('/');
             let (Some(id), Some(what), None) =

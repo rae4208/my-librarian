@@ -132,7 +132,7 @@ function layoutToggle() {
 // ------------------------------------------------------------------ trình đọc
 async function read(id) {
   await openReader(id, {
-    call, toast, fail, bookBase, bookmarks: true, mobile: true, leftHand: PHONE, phone: PHONE,
+    call, toast, fail, bookBase, bookmarks: true, notes: true, mobile: true, leftHand: PHONE, phone: PHONE,
     modal: async ({ title }) => confirm(title),
     onClose: () => refresh(),
     onDelete: async (b) => { await removeBooks([b.id], b.title); return true; },

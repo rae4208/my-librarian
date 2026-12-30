@@ -38,6 +38,8 @@ jobs:
         run: |
           yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.1.12297006" "platforms;android-36" "build-tools;36.0.0"
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.1.12297006" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
@@ -50,19 +52,13 @@ jobs:
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > crates/ipad/android/debug.keystore
       - name: Khởi tạo project Android và vá cấu hình
         working-directory: crates/ipad
-        env:
-          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT }}
-          NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.1.12297006
         run: |
           npm install -g @tauri-apps/cli@^2
-          cargo tauri android init
+          tauri android init
           python3 ../../scripts/patch-android-gen.py
       - name: Build APK (arm64, release, ký cùng key với bản trước)
         working-directory: crates/ipad
-        env:
-          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT }}
-          NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.1.12297006
-        run: cargo tauri android build --apk --target aarch64
+        run: tauri android build --apk --target aarch64
       - name: Đổi tên APK theo version
         run: |
           apk=$(find crates/ipad/gen/android/app/build/outputs/apk -name "*.apk" | head -1)

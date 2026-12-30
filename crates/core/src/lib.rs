@@ -34,6 +34,7 @@ pub mod logging;
 pub mod metaedit;
 #[cfg(feature = "desktop")]
 pub mod moves;
+pub mod notes;
 pub mod normalize;
 #[cfg(feature = "desktop")]
 pub mod pdf_repair;

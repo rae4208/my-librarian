@@ -821,7 +821,7 @@ async function openItem(it) {
 
 // ------------------------------------------------------------------ trình đọc (M5)
 const readerCtx = {
-  call, toast, fail, modal, bookBase,
+  call, toast, fail, modal, bookBase, notes: true,
   onClose: () => refreshAfterReading(),
   onDelete: async (b) => {
     const ok = await modal({ title: `Đưa “${b.title}” vào Thùng rác?`, body: `${fmtBytes(b.size)}. Có thể khôi phục bằng Restore trong Thùng rác Windows.`, ok: 'Xoá', danger: true });

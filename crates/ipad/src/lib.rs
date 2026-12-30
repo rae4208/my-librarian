@@ -169,6 +169,41 @@ fn bookmark_remove(lib: State<Lib>, bookmark: i64) -> CmdResult<()> {
     lib.db(|c| ipad_lib::remove_bookmark(c, bookmark))
 }
 
+#[tauri::command]
+fn note_list(lib: State<Lib>, id: i64) -> CmdResult<Vec<librarian_core::notes::Note>> {
+    lib.db(|c| ipad_lib::notes(c, id))
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn note_add(
+    lib: State<Lib>,
+    id: i64,
+    locator: Option<String>,
+    progress: f64,
+    excerpt: String,
+    note: String,
+    color: String,
+) -> CmdResult<librarian_core::notes::Note> {
+    lib.db(|c| ipad_lib::add_note(c, id, locator.as_deref(), progress, &excerpt, &note, &color))
+}
+
+#[tauri::command]
+fn note_update(
+    lib: State<Lib>,
+    uid: String,
+    note: String,
+    color: String,
+    pinned: bool,
+) -> CmdResult<Option<librarian_core::notes::Note>> {
+    lib.db(|c| librarian_core::notes::update(c, &uid, &note, &color, pinned))
+}
+
+#[tauri::command]
+fn note_remove(lib: State<Lib>, uid: String) -> CmdResult<()> {
+    lib.db(|c| librarian_core::notes::remove(c, &uid))
+}
+
 // ------------------------------------------------------------------ iPhone, iPad hay điện thoại Android
 
 /// Android: tên model (`ro.product.model`), ví dụ `Pixel 8`.
@@ -468,6 +503,7 @@ async fn sync_marks(lib: State<'_, Lib>) -> CmdResult<Option<usize>> {
     std::thread::spawn(move || -> Option<usize> {
         let (c, _) = sync_client::connect(&mut p).ok()?;
         let conn = ipad_lib::open(&db_path).ok()?;
+        let _ = sync_client::sync_notes(&conn, &c);
         sync_client::sync_marks(&conn, &c, &p.library_id).ok()
     })
     .join()
@@ -762,6 +798,10 @@ pub fn run() {
         bookmark_list,
         bookmark_add,
         bookmark_remove,
+        note_list,
+        note_add,
+        note_update,
+        note_remove,
         device_info,
         sync_state,
         sync_pair,

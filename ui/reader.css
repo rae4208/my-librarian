@@ -1,5 +1,6 @@
 /* Trình đọc kiểu Apple Books (M5). Màu nền/chữ của trang theo --r-bg / --r-fg (Trắng, Sepia, Xám, Đêm);
-   thanh điều khiển nổi, mờ nền, tự ẩn. */
+   thanh điều khiển nổi, mờ nền, tự ẩn. Điểm nhấn vàng ngân hạnh; theme Đêm là biển đêm
+   cho hài hòa với thư viện (nội dung sách vẫn theo màu chữ reader.js đặt). */
 body.reading { overflow: hidden; }
 .reader {
   --r-bg: #fff; --r-fg: #1d1d1f;
@@ -7,13 +8,16 @@ body.reading { overflow: hidden; }
   --r-line: color-mix(in srgb, var(--r-fg) 12%, transparent);
   --r-dim: color-mix(in srgb, var(--r-fg) 55%, var(--r-bg));
   --r-hover: color-mix(in srgb, var(--r-fg) 9%, transparent);
-  --r-accent: #ff8a00;
+  --r-accent: #a86e00;
   position: fixed; inset: 0; z-index: 40; background: var(--r-bg); color: var(--r-fg);
   display: grid; grid-template-rows: 1fr; overflow: hidden;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color-scheme: light;
 }
-.reader[data-ui="dark"] { color-scheme: dark; --r-accent: #ff9f0a; }
+.reader[data-ui="dark"] { color-scheme: dark; --r-accent: #e6b94f; }
+/* Đêm = biển đêm: reader.js đặt --r-bg/--r-fg inline nên phải !important mới đè được;
+   chữ trong sách do foliate lấy riêng (#c8c8cb) vẫn đọc rõ trên navy. */
+.reader[data-theme="night"] { --r-bg: #071426 !important; --r-fg: #e8dfc8 !important; }
 .reader .btn { color: var(--r-fg); }
 
 /* ---------- vùng nội dung */
@@ -23,11 +27,11 @@ body.reading { overflow: hidden; }
 /* ---------- thanh trên / dưới */
 .r-top, .r-bottom {
   position: absolute; left: 0; right: 0; z-index: 3; background: var(--r-chrome);
-  backdrop-filter: saturate(1.6) blur(18px); -webkit-backdrop-filter: saturate(1.6) blur(18px);
+  backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px);
   transition: transform 0.24s cubic-bezier(.2,.8,.2,1), opacity 0.2s;
 }
-.r-top { top: 0; height: 52px; display: grid; grid-template-columns: 1fr minmax(0, 2fr) 1fr; align-items: center; padding: 0 10px; border-bottom: 1px solid var(--r-line); }
-.r-bottom { bottom: 0; padding: 8px 18px 12px; border-top: 1px solid var(--r-line); }
+.r-top { top: 0; height: 52px; display: grid; grid-template-columns: 1fr minmax(0, 2fr) 1fr; align-items: center; padding: 0 10px; border-bottom: 1px solid var(--r-line); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08); }
+.r-bottom { bottom: 0; padding: 8px 18px 12px; border-top: 1px solid var(--r-line); box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.08); }
 .reader.chrome-hidden .r-top { transform: translateY(-100%); opacity: 0; pointer-events: none; }
 .reader.chrome-hidden .r-bottom { transform: translateY(100%); opacity: 0; pointer-events: none; }
 .reader.chrome-hidden .r-stage { cursor: none; }
@@ -37,18 +41,20 @@ body.reading { overflow: hidden; }
 .r-group:last-child { justify-content: flex-end; }
 .r-title { text-align: center; min-width: 0; line-height: 1.2; }
 .r-title b, .r-title span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.r-title b { font-size: 13.5px; font-weight: 600; }
+.r-title b { font-size: 13.5px; font-weight: 600; font-family: Georgia, "Times New Roman", serif; }
 .r-title span { font-size: 11.5px; color: var(--r-dim); }
 
 .r-btn {
-  border: 0; background: transparent; color: var(--r-fg); min-width: 34px; height: 34px; border-radius: 8px;
+  border: 0; background: transparent; color: var(--r-fg); min-width: 34px; height: 34px; border-radius: 10px;
   font-size: 17px; display: inline-grid; place-items: center; padding: 0 8px; font-family: inherit;
+  transition: background 0.14s ease, color 0.14s ease, transform 0.1s ease;
 }
 .r-btn:hover { background: var(--r-hover); }
+.r-btn:active { transform: scale(0.94); }
 .r-btn:focus-visible, .r-seg button:focus-visible, .r-swatch:focus-visible, .r-toc-item:focus-visible, .r-res:focus-visible { outline: 2px solid var(--r-accent); outline-offset: 1px; }
 .r-btn.text { font-size: 13.5px; color: var(--r-accent); font-weight: 600; }
 .r-btn.big { font-size: 20px; width: 44px; }
-.r-btn.pill { font-size: 12.5px; height: 26px; border-radius: 13px; background: color-mix(in srgb, var(--r-accent) 18%, transparent); color: var(--r-accent); font-weight: 600; }
+.r-btn.pill { font-size: 12.5px; height: 26px; border-radius: 13px; background: color-mix(in srgb, var(--r-accent) 18%, transparent); color: var(--r-accent); font-weight: 650; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--r-accent) 40%, transparent); }
 .r-btn[hidden] { display: none; }
 
 .r-row { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--r-dim); margin-bottom: 6px; min-height: 26px; }
@@ -56,11 +62,11 @@ body.reading { overflow: hidden; }
 .r-pos.right { text-align: right; }
 .r-slider { width: 100%; accent-color: var(--r-accent); margin: 0; height: 18px; }
 .r-preview {
-  position: fixed; bottom: 78px; z-index: 5; background: var(--r-chrome); border: 1px solid var(--r-line); border-radius: 10px;
+  position: fixed; bottom: 78px; z-index: 5; background: var(--r-chrome); border: 1px solid var(--r-line); border-radius: 12px;
   padding: 6px 10px; font-size: 12px; display: grid; justify-items: center; gap: 4px; pointer-events: none;
-  box-shadow: 0 8px 24px rgba(0,0,0,.18); backdrop-filter: blur(16px); max-width: 260px; text-align: center;
+  box-shadow: 0 10px 28px rgba(0,0,0,.2); backdrop-filter: blur(12px); max-width: 260px; text-align: center;
 }
-.r-thumb { width: 96px; height: 140px; object-fit: contain; background: var(--r-hover); border-radius: 4px; }
+.r-thumb { width: 96px; height: 140px; object-fit: contain; background: var(--r-hover); border-radius: 3px 7px 7px 3px; box-shadow: 0 4px 12px rgba(0,0,0,.18); }
 
 /* ---------- đang mở / lỗi / hết sách */
 .r-loading { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; color: var(--r-dim); z-index: 2; background: var(--r-bg); font-size: 14px; }
@@ -69,17 +75,17 @@ body.reading { overflow: hidden; }
 .r-error { text-align: center; max-width: 440px; color: var(--r-fg); }
 .r-error p { color: var(--r-dim); word-break: break-word; }
 .r-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 14px; }
-.r-end { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; background: color-mix(in srgb, var(--r-bg) 70%, transparent); backdrop-filter: blur(6px); }
+.r-end { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; background: color-mix(in srgb, var(--r-bg) 72%, transparent); }
 .r-end[hidden] { display: none; }
-.r-end-box { text-align: center; background: var(--r-bg); border: 1px solid var(--r-line); border-radius: 18px; padding: 28px 32px; box-shadow: 0 20px 60px rgba(0,0,0,.2); max-width: min(440px, calc(100vw - 32px)); }
-.r-end-box h3 { margin: 10px 0 4px; font-size: 19px; }
+.r-end-box { text-align: center; background: var(--r-bg); border: 1px solid var(--r-line); border-radius: 20px; padding: 28px 32px; box-shadow: 0 22px 60px rgba(0,0,0,.24); max-width: min(440px, calc(100vw - 32px)); }
+.r-end-box h3 { margin: 10px 0 4px; font-size: 19px; font-family: Georgia, "Times New Roman", serif; }
 .r-end-box p { margin: 0; color: var(--r-dim); }
-.r-end-mark { width: 44px; height: 44px; border-radius: 50%; margin: 0 auto; display: grid; place-items: center; background: var(--r-accent); color: #fff; font-size: 22px; font-weight: 700; }
+.r-end-mark { width: 44px; height: 44px; border-radius: 50%; margin: 0 auto; display: grid; place-items: center; background: linear-gradient(135deg, #f2cf78, var(--r-accent)); color: #231a00; font-size: 22px; font-weight: 700; box-shadow: 0 8px 20px rgba(217, 154, 22, 0.32); }
 
 /* ---------- ngăn bên (mục lục, tìm) */
 .r-panel {
   position: absolute; z-index: 6; top: 60px; left: 12px; bottom: 12px; width: min(360px, calc(100vw - 24px));
-  background: var(--r-bg); border: 1px solid var(--r-line); border-radius: 14px; box-shadow: 0 18px 50px rgba(0,0,0,.22);
+  background: var(--r-bg); border: 1px solid var(--r-line); border-radius: 16px; box-shadow: 0 20px 54px rgba(0,0,0,.26);
   display: flex; flex-direction: column; overflow: hidden; animation: r-slide 0.18s ease-out;
 }
 .r-panel[hidden] { display: none; }
@@ -91,20 +97,21 @@ body.reading { overflow: hidden; }
 .reader .muted { color: var(--r-dim); }
 .r-toc, .r-toc.sub { list-style: none; margin: 0; padding: 0; }
 .r-toc.sub { padding-left: 14px; }
-.r-toc-item { display: flex; width: 100%; gap: 10px; justify-content: space-between; border: 0; background: transparent; color: var(--r-fg); text-align: left; padding: 7px 10px; border-radius: 8px; font: inherit; font-size: 13.5px; }
+.r-toc-item { display: flex; width: 100%; gap: 10px; justify-content: space-between; border: 0; background: transparent; color: var(--r-fg); text-align: left; padding: 7px 10px; border-radius: 9px; font: inherit; font-size: 13.5px; transition: background 0.12s ease; }
 .r-toc-item:hover { background: var(--r-hover); }
-.r-toc-item.current { color: var(--r-accent); font-weight: 600; background: color-mix(in srgb, var(--r-accent) 12%, transparent); }
+.r-toc-item.current { color: var(--r-accent); font-weight: 650; background: color-mix(in srgb, var(--r-accent) 14%, transparent); box-shadow: inset 3px 0 0 var(--r-accent); }
 .r-search { padding: 10px 12px 2px; }
-.r-search input { width: 100%; padding: 8px 12px; border-radius: 9px; border: 1px solid var(--r-line); background: var(--r-hover); color: var(--r-fg); font: inherit; font-size: 14px; }
+.r-search input { width: 100%; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--r-line); background: var(--r-hover); color: var(--r-fg); font: inherit; font-size: 14px; outline: none; transition: border-color 0.14s ease, box-shadow 0.14s ease; }
+.r-search input:focus { border-color: color-mix(in srgb, var(--r-accent) 60%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--r-accent) 20%, transparent); }
 .r-res-group { font-size: 11.5px; font-weight: 600; color: var(--r-dim); padding: 10px 10px 2px; }
-.r-res { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: var(--r-fg); font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 8px; line-height: 1.45; }
+.r-res { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: var(--r-fg); font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 9px; line-height: 1.45; transition: background 0.12s ease; }
 .r-res:hover { background: var(--r-hover); }
 .r-res mark { background: color-mix(in srgb, var(--r-accent) 35%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 
 /* ---------- bảng Aa */
 .r-pop {
   position: absolute; z-index: 6; top: 60px; right: 12px; width: min(340px, calc(100vw - 24px)); padding: 14px;
-  background: var(--r-bg); border: 1px solid var(--r-line); border-radius: 14px; box-shadow: 0 18px 50px rgba(0,0,0,.22);
+  background: var(--r-bg); border: 1px solid var(--r-line); border-radius: 16px; box-shadow: 0 20px 54px rgba(0,0,0,.26);
   display: grid; gap: 12px; font-size: 13px;
 }
 .r-pop[hidden] { display: none; }
@@ -113,11 +120,15 @@ body.reading { overflow: hidden; }
 .r-size { justify-content: space-between; background: var(--r-hover); border-radius: 10px; padding: 2px; }
 .r-size-val { font-variant-numeric: tabular-nums; color: var(--r-dim); }
 .r-seg { display: flex; flex: 1; background: var(--r-hover); border-radius: 9px; padding: 2px; gap: 2px; }
-.r-seg button { flex: 1; border: 0; background: transparent; color: var(--r-fg); padding: 5px 4px; border-radius: 7px; font: inherit; font-size: 12.5px; white-space: nowrap; }
-.r-seg button[aria-checked="true"] { background: var(--r-bg); box-shadow: 0 1px 3px rgba(0,0,0,.18); font-weight: 600; }
+.r-seg button { flex: 1; border: 0; background: transparent; color: var(--r-dim); padding: 5px 4px; border-radius: 7px; font: inherit; font-size: 12.5px; white-space: nowrap; transition: background 0.12s ease, color 0.12s ease; }
+.r-seg button[aria-checked="true"] { background: color-mix(in srgb, var(--r-accent) 20%, var(--r-bg)); color: var(--r-accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--r-accent) 45%, transparent), 0 1px 3px rgba(0,0,0,.14); font-weight: 700; }
 .r-themes { display: flex; gap: 8px; justify-content: space-between; width: 100%; }
 .r-swatch { width: 48px; height: 48px; border-radius: 50%; border: 1px solid var(--r-line); font: 600 15px Georgia, serif; display: grid; place-items: center; background: linear-gradient(135deg, #fff 50%, #121212 50%); color: #888; }
-.r-swatch[aria-checked="true"] { outline: 2.5px solid var(--r-accent); outline-offset: 2px; }
+.r-swatch { transition: transform 0.12s ease; }
+.r-swatch:active { transform: scale(0.94); }
+.r-swatch[aria-checked="true"] { outline: 2.5px solid var(--r-accent); outline-offset: 2px; box-shadow: 0 4px 12px rgba(0,0,0,.2); }
+/* Ô màu Đêm (cuối hàng, reader.js tô #121212 inline) hiện đúng navy biển đêm sẽ áp. */
+.r-themes .r-swatch:last-child { background: #071426 !important; color: #e8dfc8 !important; }
 .r-menu { position: absolute; z-index: 8; }
 
 /* ---------- truyện tranh */
@@ -137,10 +148,11 @@ body.reading { overflow: hidden; }
 .c-slot .c-page { width: 100%; max-height: none; height: auto; }
 
 /* ---------- PDF */
-.r-stage.pdf { overflow: auto; background: color-mix(in srgb, var(--r-fg) 6%, var(--r-bg)); }
-.pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 64px 24px 96px; min-width: min-content; }
-.pdf-pages.single { min-height: 100%; justify-content: center; padding: 16px 24px; }
-.pdf-page { background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.2), 0 6px 18px rgba(0,0,0,.08); position: relative; flex: none; display: grid; place-items: center; }
+.r-stage.pdf { overflow: auto; background: radial-gradient(120% 90% at 50% 0%, #10283f 0%, #071426 62%, #050f1d 100%); }
+.reader[data-theme="white"] .r-stage.pdf, .reader[data-theme="sepia"] .r-stage.pdf { background: color-mix(in srgb, var(--r-fg) 10%, var(--r-bg)); }
+.pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 56px 6px 88px; min-width: min-content; transform-origin: 50% 0; }
+.pdf-pages.single { min-height: 100%; justify-content: center; padding: 8px 6px; box-sizing: border-box; }
+.pdf-page { background: #fff; border-radius: 2px; box-shadow: 0 1px 3px rgba(0,0,0,.22), 0 10px 28px rgba(0,0,0,.16); position: relative; flex: none; display: grid; place-items: center; }
 .pdf-page canvas { width: 100%; height: 100%; display: block; }
 .pdf-num { color: #a1a1a6; font-size: 13px; }
 .reader[data-theme="night"] .pdf-page, .reader[data-theme="gray"] .pdf-page { filter: invert(0.88) hue-rotate(180deg); }

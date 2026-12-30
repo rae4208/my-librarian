@@ -128,6 +128,30 @@ impl Client {
             Err(e) => Err(http_err(e)),
         }
     }
+
+    /// Gửi/nhận ghi chú + trích đoạn. `Ok(None)`: máy tính bản cũ chưa có tính năng này.
+    pub fn notes(&self, notes: Vec<crate::notes::Note>) -> Result<Option<Vec<crate::notes::Note>>> {
+        let b = serde_json::to_string(&NotesRequest { notes }).map_err(|e| Error::msg(e.to_string()))?;
+        match self.req("POST", "notes").set("Content-Type", "application/json").send_string(&b) {
+            Ok(r) => {
+                let s = r.into_string().map_err(net)?;
+                let m: NotesResponse =
+                    serde_json::from_str(&s).map_err(|e| Error::msg(format!("Phản hồi không hợp lệ: {e}")))?;
+                Ok(Some(m.notes))
+            }
+            Err(ureq::Error::Status(404, _)) => Ok(None),
+            Err(e) => Err(http_err(e)),
+        }
+    }
+}
+
+/// Đồng bộ hai chiều ghi chú/trích đoạn với máy tính. Trả số note trên máy này đổi theo máy tính.
+pub fn sync_notes(conn: &Connection, c: &Client) -> Result<usize> {
+    let mine = crate::notes::all(conn)?;
+    match c.notes(mine)? {
+        Some(theirs) => crate::notes::merge(conn, &theirs),
+        None => Ok(0),
+    }
 }
 
 /// Đồng bộ hai chiều cờ "không đáng đọc" với máy tính (nhẹ: chỉ siêu dữ liệu). Trả về số cuốn trên máy này
@@ -442,6 +466,7 @@ pub fn sync(conn: &Connection, c: &Client, o: &Options, on: &(dyn Fn(Progress) +
     });
     report.cancelled = o.cancel.load(Ordering::Relaxed);
     // Cờ "không đáng đọc" đi kèm mỗi lần đồng bộ (cả cho các cuốn vừa tải). Lỗi ở đây không làm hỏng lần tải.
+    let _ = sync_notes(conn, c);
     report.marks_changed = sync_marks(conn, c, &lib_id).unwrap_or_else(|e| {
         tracing::warn!("đồng bộ cờ không đáng đọc: {e}");
         0
@@ -455,5 +480,6 @@ pub fn sync(conn: &Connection, c: &Client, o: &Options, on: &(dyn Fn(Progress) +
 /// Báo trạng thái (dung lượng + sách đang có) mà không tải gì – dùng khi mở màn Đồng bộ.
 pub fn report_status(conn: &Connection, c: &Client, library_id: &str, free: i64) -> Result<()> {
     let _ = sync_marks(conn, c, library_id);
+    let _ = sync_notes(conn, c);
     c.status(free, ipad_lib::remote_ids(conn, library_id)?)
 }

@@ -636,6 +636,23 @@ pub fn remove_bookmark(conn: &Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
+/// Ghi chú/trích đoạn của một cuốn trên thiết bị.
+pub fn notes(conn: &Connection, book_id: i64) -> Result<Vec<crate::notes::Note>> {
+    crate::notes::list(conn, &sha_of(conn, book_id)?)
+}
+
+pub fn add_note(
+    conn: &Connection,
+    book_id: i64,
+    locator: Option<&str>,
+    progress: f64,
+    excerpt: &str,
+    note: &str,
+    color: &str,
+) -> Result<crate::notes::Note> {
+    crate::notes::add(conn, &sha_of(conn, book_id)?, locator, progress, excerpt, note, color)
+}
+
 /// Đánh dấu "Không tìm thấy file" cho sách mở tại chỗ bị xoá/di chuyển (I1-06).
 pub fn set_missing(conn: &Connection, id: i64, missing: bool) -> Result<()> {
     conn.execute("UPDATE books SET missing = ?2 WHERE id = ?1", params![id, missing])?;

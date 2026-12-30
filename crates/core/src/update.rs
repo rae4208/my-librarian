@@ -56,11 +56,35 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 /// (vd `.apk` cho Android, `-windows.exe` cho Windows portable).
 pub fn check(asset_suffix: &str) -> Result<UpdateInfo> {
     let current = env!("CARGO_PKG_VERSION").to_string();
-    let resp = agent(Duration::from_secs(20))
+    let resp = match agent(Duration::from_secs(20))
         .get(RELEASES_API)
         .set("Accept", "application/vnd.github+json")
         .call()
-        .map_err(|e| Error::msg(format!("Không kiểm tra được bản mới: {e}")))?;
+    {
+        Ok(r) => r,
+        // Chưa có Release nào (404) không phải lỗi: coi như đang dùng bản mới nhất.
+        Err(ureq::Error::Status(404, _)) => {
+            return Ok(UpdateInfo {
+                latest: current.clone(),
+                current,
+                available: false,
+                asset_name: None,
+                asset_url: None,
+                asset_size: None,
+                notes: None,
+            });
+        }
+        Err(ureq::Error::Status(code, _)) => {
+            return Err(Error::msg(format!(
+                "Chưa kiểm tra được bản mới (máy chủ trả mã {code}). Thử lại sau nhé."
+            )));
+        }
+        Err(_) => {
+            return Err(Error::msg(
+                "Chưa kiểm tra được bản mới — kiểm tra kết nối mạng rồi thử lại nhé.",
+            ));
+        }
+    };
     let v: serde_json::Value = serde_json::from_reader(resp.into_reader())
         .map_err(|e| Error::msg(format!("GitHub trả dữ liệu lạ: {e}")))?;
     let latest = v["tag_name"]
@@ -69,7 +93,7 @@ pub fn check(asset_suffix: &str) -> Result<UpdateInfo> {
         .trim_start_matches('v')
         .to_string();
     if latest.is_empty() {
-        return Err(Error::msg("Chưa có bản phát hành nào trên GitHub"));
+        return Ok(UpdateInfo { latest: current.clone(), current, available: false, asset_name: None, asset_url: None, asset_size: None, notes: None });
     }
     let asset = v["assets"].as_array().and_then(|assets| {
         assets
