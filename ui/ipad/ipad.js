@@ -432,7 +432,7 @@ async function installUpdate() {
       ? 'Đã mở màn hình cấp quyền cài app. Cấp quyền xong quay lại bấm Cập nhật lại.'
       : r === 'ok' ? 'Đã mở trình cài đặt — bấm Cài đặt để cập nhật, sách và vị trí đọc giữ nguyên.' : String(r);
   } catch (e) {
-    UPD.msg = String(e);
+    UPD.msg = String(e) + ' File đã tải vẫn giữ trong app; hoặc bấm nút mở link tải APK bên dưới để cài đè thủ công một lần, dữ liệu giữ nguyên.';
   }
   UPD.busy = false; render();
 }
@@ -440,7 +440,12 @@ function updateBox() {
   return h('div', { class: 'card2' }, h('b', {}, 'Cập nhật app' + (UPD.version ? ` · đang dùng bản ${UPD.version}` : '')),
     UPD.msg ? h('p', { class: 'dim' }, UPD.msg) : h('p', { class: 'dim' }, 'Kiểm tra bản mới trên GitHub, không cần tải file thủ công.'),
     UPD.info?.available && UPD.info.asset_url
-      ? h('button', { class: 'cta', disabled: UPD.busy, onclick: installUpdate }, UPD.busy ? 'Đang tải…' : `Cập nhật lên ${UPD.info.latest}`)
+      ? h('div', {},
+          h('button', { class: 'cta', disabled: UPD.busy, onclick: installUpdate }, UPD.busy ? 'Đang tải…' : `Cập nhật lên ${UPD.info.latest}`),
+          // Dự phòng: trình cài đặt trong app lỗi thì mở link APK bằng trình duyệt, cài đè thủ công một lần (dữ liệu giữ nguyên).
+          h('a', { class: 'act', href: UPD.info.asset_url, target: '_blank', rel: 'noreferrer',
+            style: 'display:block;text-align:center;margin-top:8px;text-decoration:none' },
+            'Không cập nhật được? Mở link tải APK cài đè thủ công'))
       : h('button', { class: 'act', disabled: UPD.busy, onclick: checkUpdate }, UPD.busy ? 'Đang kiểm tra…' : 'Kiểm tra cập nhật'));
 }
 

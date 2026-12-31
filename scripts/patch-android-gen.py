@@ -48,6 +48,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.Keep
 import androidx.core.content.FileProvider
 import java.io.File
 import java.lang.ref.WeakReference
@@ -67,6 +68,9 @@ class MainActivity : TauriActivity() {
      * Trả "ok" khi đã mở trình cài, "permission" khi cần cấp quyền cài app trước
      * (đã mở màn hình cấp quyền — cấp xong bấm Cập nhật lại), hoặc thông báo lỗi.
      */
+    // R8 từng đổi tên/xoá hàm này trong bản release (chỉ gọi qua JNI reflection)
+    // khiến app crash khi bấm Cập nhật — @Keep + rule ProGuard ở dưới giữ nguyên tên.
+    @Keep
     @JvmStatic
     fun installApk(path: String): String {
       val activity = instance?.get() ?: return "App chưa sẵn sàng, thử lại sau"
@@ -80,8 +84,12 @@ class MainActivity : TauriActivity() {
           activity.startActivity(intent)
           return "permission"
         }
-        val file = File(path)
-        if (!file.exists()) return "Không thấy file cập nhật đã tải"
+        val src = File(path)
+        if (!src.exists()) return "Không thấy file cập nhật đã tải"
+        // FileProvider chỉ chia sẻ được files/ (files-path); APK tải về nằm ở
+        // app_data_dir (ngoài files/) nên chép vào filesDir trước khi lấy URI.
+        val file = File(activity.filesDir, "muninn-update.apk")
+        if (src.canonicalPath != file.canonicalPath) src.copyTo(file, overwrite = true)
         val uri = FileProvider.getUriForFile(
           activity, activity.packageName + ".fileprovider", file
         )
@@ -91,7 +99,7 @@ class MainActivity : TauriActivity() {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         activity.startActivity(intent)
         "ok"
-      } catch (e: Exception) {
+      } catch (e: Throwable) {
         e.message ?: "Không mở được trình cài đặt"
       }
     }
@@ -152,5 +160,15 @@ if bg.is_file():
     t = bg.read_text().replace("#3DDC84", "#071426")
     bg.write_text(t)
     print("ic_launcher_background: navy bien dem")
+
+# 6. ProGuard/R8: giữ installApk (gọi qua JNI reflection, R8 không thấy tham chiếu
+#    nên từng đổi tên/xoá → NoSuchMethodError → crash khi bấm Cập nhật).
+pg = APP / "proguard-rules.pro"
+if pg.is_file():
+    t = pg.read_text()
+    keep = "-keep class vn.hungtrieu.mylibrarian.android.MainActivity { public static java.lang.String installApk(java.lang.String); }"
+    if "installApk" not in t:
+        pg.write_text(t + "\n" + keep + "\n")
+        print("proguard: keep installApk")
 
 print("patch-android-gen xong")

@@ -712,40 +712,68 @@ async fn install_update(lib: State<'_, Lib>, url: String) -> CmdResult<String> {
 /// + xin quyền cài app (REQUEST_INSTALL_PACKAGES).
 #[cfg(target_os = "android")]
 fn android_install_apk(path: &Path) -> CmdResult<String> {
+    // Mọi lỗi JNI/Java phải thành thông báo tiếng Việt, tuyệt đối không crash:
+    // bản 0.1.7 R8 đổi tên installApk, JNI ném NoSuchMethodError còn pending
+    // khi trả về JVM → app thoát ngay khi bấm Cập nhật.
+    let path = path.to_path_buf();
+    let r = std::panic::catch_unwind(move || android_install_apk_inner(&path));
+    match r {
+        Ok(r) => r,
+        Err(_) => Err("Không mở được trình cài đặt. Hãy dùng nút mở link tải APK bên dưới để cài đè thủ công một lần.".into()),
+    }
+}
+
+#[cfg(target_os = "android")]
+fn android_install_apk_inner(path: &Path) -> CmdResult<String> {
     let ctx = ndk_context::android_context();
     let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(err)?;
     let mut env = vm.attach_current_thread().map_err(err)?;
+    // Xoá exception Java còn pending (nếu có) và biến thành lỗi đọc được.
+    macro_rules! jni_try {
+        ($e:expr) => {
+            match $e {
+                Ok(v) => v,
+                Err(e) => {
+                    let _ = env.exception_clear();
+                    return Err(format!(
+                        "Không mở được trình cài đặt ({e}). Hãy dùng nút mở link tải APK bên dưới để cài đè thủ công một lần."
+                    ));
+                }
+            }
+        };
+    }
     // Class của app không nằm trong system classloader: lấy classloader của Activity.
     let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
-    let activity_class = env.get_object_class(&activity).map_err(err)?;
-    let loader = env
+    let activity_class = jni_try!(env.get_object_class(&activity));
+    let loader = jni_try!(env
         .call_method(&activity_class, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
-        .map_err(err)?
-        .l()
-        .map_err(err)?;
-    let class_name = env.new_string("vn.hungtrieu.mylibrarian.android.MainActivity").map_err(err)?;
-    let main_class = env
+        .and_then(|v| v.l()));
+    let class_name = jni_try!(env.new_string("vn.hungtrieu.mylibrarian.android.MainActivity"));
+    let main_class = jni_try!(env
         .call_method(
             &loader,
             "loadClass",
             "(Ljava/lang/String;)Ljava/lang/Class;",
             &[jni::objects::JValue::Object(&class_name)],
         )
-        .map_err(err)?
-        .l()
-        .map_err(err)?;
-    let jpath = env.new_string(path.to_string_lossy().as_ref()).map_err(err)?;
-    let out = env
+        .and_then(|v| v.l()));
+    let jpath = jni_try!(env.new_string(path.to_string_lossy().as_ref()));
+    let out = jni_try!(env
         .call_static_method(
             jni::objects::JClass::from(main_class),
             "installApk",
             "(Ljava/lang/String;)Ljava/lang/String;",
             &[jni::objects::JValue::Object(&jpath)],
         )
-        .map_err(err)?
-        .l()
-        .map_err(err)?;
-    let text: String = env.get_string(&jni::objects::JString::from(out)).map_err(err)?.into();
+        .and_then(|v| v.l()));
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+        return Err("Không mở được trình cài đặt. Hãy dùng nút mở link tải APK bên dưới để cài đè thủ công một lần.".into());
+    }
+    if out.is_null() {
+        return Err("Không mở được trình cài đặt. Hãy dùng nút mở link tải APK bên dưới để cài đè thủ công một lần.".into());
+    }
+    let text: String = jni_try!(env.get_string(&jni::objects::JString::from(out))).into();
     Ok(text)
 }
 
