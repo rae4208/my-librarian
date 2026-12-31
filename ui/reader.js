@@ -325,19 +325,27 @@ class Reader {
   }
 
   // ---------------------------------------------------------------- thanh điều khiển tự ẩn
+  /** Đang bôi chọn đoạn văn (thanh đánh dấu đang hiện) hoặc hộp ghi chú/dịch đang mở:
+   *  thanh công cụ trên/dưới phải ở nguyên, không đường nào được tự ẩn. */
+  selecting() { return !this.selBar?.hidden || !this.noteBox?.hidden; }
   setChrome(on) {
+    if (!on && this.selecting()) on = true;
     this.chrome = on;
     this.root.classList.toggle('chrome-hidden', !on);
     if (!on) { this.preview.hidden = true; }
   }
   autoHide(ms = 2200) {
     clearTimeout(this.hideT);
+    if (this.selecting()) return;
     this.hideT = setTimeout(() => {
-      if (!this.panel.hidden || !this.pop.hidden || this.root.matches(':hover .r-top, :hover .r-bottom') || this.slider.matches(':active')) return;
+      if (this.selecting() || !this.panel.hidden || !this.pop.hidden || this.root.matches(':hover .r-top, :hover .r-bottom') || this.slider.matches(':active')) return;
       this.setChrome(false);
     }, ms);
   }
-  toggleChrome() { this.setChrome(!this.chrome); if (this.chrome) this.autoHide(3500); }
+  toggleChrome() {
+    if (this.selecting()) { this.setChrome(true); clearTimeout(this.hideT); return; }
+    this.setChrome(!this.chrome); if (this.chrome) this.autoHide(3500);
+  }
   /** Đưa nút đánh dấu trang sang mép bên người dùng vừa chạm/bấm (nửa trái → góc trái, nửa phải → góc phải).
    *  Chỉ là di chuyển DOM đồng bộ, chạy trước khi thanh hiện ra nên nút xuất hiện đúng bên ngay khung hình đầu. */
   placeMark(xFrac) {
@@ -350,7 +358,7 @@ class Reader {
   mouse(e) {
     const y = e.clientY, H = innerHeight;
     if (y < 70 || y > H - 90) { if (!this.chrome) { this.placeMark(e.clientX / innerWidth); this.setChrome(true); } clearTimeout(this.hideT); }
-    else if (this.chrome && this.panel.hidden && this.pop.hidden) this.autoHide(1500);
+    else if (this.chrome && this.panel.hidden && this.pop.hidden && !this.selecting()) this.autoHide(1500);
   }
   /** Chạm/bấm trong trang: mép trái/phải lật trang, giữa hiện/ẩn thanh điều khiển. */
   tap(xFrac) {
@@ -704,9 +712,14 @@ class Reader {
         onclick: () => this.hideSelection() }, '✕'));
     this.selBar.hidden = false;
     this.root.classList.add('sel-open');
-    clearTimeout(this.hideT); // chrome tự ẩn cũng không được kéo thanh này đi
+    clearTimeout(this.hideT);
+    this.setChrome(true); // thanh công cụ trên/dưới hiện lại và ở nguyên suốt lúc bôi chọn
   }
-  hideSelection() { clearTimeout(this.selHideT); this.selBar.hidden = true; this.pendingSel = null; this.root?.classList.remove('sel-open'); }
+  hideSelection() {
+    clearTimeout(this.selHideT);
+    this.selBar.hidden = true; this.pendingSel = null; this.root?.classList.remove('sel-open');
+    if (this.noteBox?.hidden) this.autoHide(2500); // xong việc chọn: thanh công cụ tự ẩn lại như cũ
+  }
   /** Bỏ chọn thì ẩn sau một nhịp ngắn: kéo tay nắm trên Android selection có thể rỗng thoáng qua,
    *  ẩn ngay là mất thanh giữa lúc đang chỉnh đoạn chọn. */
   hideSelectionSoon() {
@@ -746,7 +759,7 @@ class Reader {
       })));
     const pinBtn = h('button', { class: 'btn', 'aria-pressed': String(pinned), onclick: () => { pinned = !pinned; pinBtn.setAttribute('aria-pressed', String(pinned)); pinBtn.textContent = pinned ? '📌 Đã ghim' : '📌 Ghim'; } },
       pinned ? '📌 Đã ghim' : '📌 Ghim');
-    const close = () => { this.noteBox.hidden = true; this.noteBox.replaceChildren(); };
+    const close = () => { this.noteBox.hidden = true; this.noteBox.replaceChildren(); this.autoHide(2500); };
     const save = async () => {
       try {
         if (note) {
@@ -837,7 +850,7 @@ class Reader {
         h('b', {}, isVi ? 'Dịch Việt → Anh' : 'Dịch Anh → Việt'),
         h('div', { class: 'ex' }, text.length > 400 ? text.slice(0, 400) + '…' : text),
         body,
-        h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => { this.noteBox.hidden = true; } }, 'Đóng')));
+        h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => { this.noteBox.hidden = true; this.autoHide(2500); } }, 'Đóng')));
       this.noteBox.hidden = false;
     };
     box(h('p', {}, 'Đang dịch…'));
@@ -886,7 +899,7 @@ class Reader {
       h('div', {}, 'Tốc độ'), rateRow,
       h('div', {}, 'Hẹn giờ ngủ tự dừng'), sleepRow,
       h('div', { class: 'row' },
-        h('button', { class: 'btn', onclick: () => { this.noteBox.hidden = true; } }, 'Huỷ'),
+        h('button', { class: 'btn', onclick: () => { this.noteBox.hidden = true; this.autoHide(2500); } }, 'Huỷ'),
         h('button', { class: 'btn primary', onclick: () => { this.noteBox.hidden = true; this.startTts(rate, sleep); } }, '▶ Đọc từ trang này')));
     this.noteBox.hidden = false;
   }
@@ -979,7 +992,7 @@ class Reader {
           catch { this.ctx.toast('Máy này không sao chép ảnh được — dùng Lưu PNG nhé.'); }
         } }, 'Sao chép ảnh'),
         h('button', { class: 'btn', onclick: async () => { await navigator.clipboard.writeText(caption()); this.ctx.toast('Đã sao chép caption.'); } }, 'Sao chép caption'),
-        h('button', { class: 'btn primary', onclick: () => { this.noteBox.hidden = true; } }, 'Đóng')));
+        h('button', { class: 'btn primary', onclick: () => { this.noteBox.hidden = true; this.autoHide(2500); } }, 'Đóng')));
     this.noteBox.hidden = false;
     draw();
   }
