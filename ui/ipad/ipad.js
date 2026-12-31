@@ -15,7 +15,7 @@ const PHONE = DEV.phone ?? DEV.kind === 'iphone';
 const ANDROID = DEV.kind === 'android';
 document.body.classList.add(DEV.kind);
 if (PHONE) document.body.classList.add('iphone');
-document.title = `My Librarian – ${DEV.name}`;
+document.title = `Muninn`;
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>';
 
 // Lưới bìa hay danh sách: lưu trong localStorage của WebView (như tuỳ chọn trình đọc) nên giữ nguyên lần mở app sau.
@@ -319,7 +319,7 @@ function tabBar() {
 function empty() {
   return h('div', { class: 'blank' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '📚'),
     h('h2', {}, S.q ? 'Không tìm thấy sách nào' : `Chưa có sách trên ${DEV.name}`),
-    S.q ? h('p', {}, `Không có kết quả cho “${S.q}”.`) : h('p', {}, 'Trên máy tính Windows mở My Librarian → iPad / iPhone, ghép máy này, chọn sách gửi sang, rồi quét mã QR ở đây để kết nối.'),
+    S.q ? h('p', {}, `Không có kết quả cho “${S.q}”.`) : h('p', {}, 'Trên máy tính Windows mở Muninn → iPad / iPhone, ghép máy này, chọn sách gửi sang, rồi quét mã QR ở đây để kết nối.'),
     S.q ? null : h('button', { class: 'cta', onclick: () => go({ name: 'sync' }) }, 'Kết nối với máy tính'));
 }
 
@@ -407,7 +407,8 @@ async function pairWith(args) {
 
 
 // ------------------------------------------------------------------ tự cập nhật (GitHub Releases)
-const UPD = { busy: false, msg: null, info: null };
+const UPD = { busy: false, msg: null, info: null, version: null };
+call('app_version').then((v) => { UPD.version = v; if (S.view.name === 'sync') render(); }).catch(() => {});
 async function checkUpdate() {
   UPD.busy = true; UPD.msg = 'Đang kiểm tra bản mới…'; render();
   try {
@@ -436,7 +437,7 @@ async function installUpdate() {
   UPD.busy = false; render();
 }
 function updateBox() {
-  return h('div', { class: 'card2' }, h('b', {}, 'Cập nhật app'),
+  return h('div', { class: 'card2' }, h('b', {}, 'Cập nhật app' + (UPD.version ? ` · đang dùng bản ${UPD.version}` : '')),
     UPD.msg ? h('p', { class: 'dim' }, UPD.msg) : h('p', { class: 'dim' }, 'Kiểm tra bản mới trên GitHub, không cần tải file thủ công.'),
     UPD.info?.available && UPD.info.asset_url
       ? h('button', { class: 'cta', disabled: UPD.busy, onclick: installUpdate }, UPD.busy ? 'Đang tải…' : `Cập nhật lên ${UPD.info.latest}`)
@@ -453,7 +454,7 @@ function syncView() {
     return h('main', { class: 'syncv' },
       h('h2', {}, 'Kết nối với máy tính'),
       h('label', { class: 'dim' }, 'Tên máy này (hiện trên máy tính)'), devName,
-      h('p', { class: 'dim' }, 'Trên máy tính Windows mở My Librarian → iPad / iPhone / Android → Bật kết nối, rồi quét mã QR hiện ở đó. Hai máy cần cùng mạng Wi-Fi.'),
+      h('p', { class: 'dim' }, 'Trên máy tính Windows mở Muninn → iPad / iPhone / Android → Bật kết nối, rồi quét mã QR hiện ở đó. Hai máy cần cùng mạng Wi-Fi.'),
       h('button', { class: 'cta', disabled: SY.busy, onclick: scanQr }, SY.busy ? 'Đang kết nối…' : 'Quét mã QR'),
       h('details', {}, h('summary', {}, 'Nhập tay'), addr, code,
         h('button', { class: 'act', onclick: () => pairWith({ addr: addr.value, code: code.value }) }, 'Ghép nối')),
@@ -468,7 +469,7 @@ function syncView() {
   } else if (SY.busy || !c) {
     card = h('div', { class: 'card2' }, h('b', {}, `Đang tìm ${st.pc_name}…`));
   } else if (!c.reachable) {
-    card = h('div', { class: 'card2' }, h('b', {}, `Không thấy ${st.pc_name}`), h('p', { class: 'dim' }, c.error || 'Kiểm tra máy tính đang bật, mở My Librarian và cùng mạng Wi-Fi.'),
+    card = h('div', { class: 'card2' }, h('b', {}, `Không thấy ${st.pc_name}`), h('p', { class: 'dim' }, c.error || 'Kiểm tra máy tính đang bật, mở Muninn và cùng mạng Wi-Fi.'),
       h('button', { class: 'act', onclick: checkPc }, 'Thử lại'));
   } else {
     const n = c.items.length;

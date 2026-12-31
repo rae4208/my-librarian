@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "My Librarian",
-  "version": "0.1.7",
+  "productName": "Muninn",
+  "version": "0.1.8",
   "identifier": "vn.hungtrieu.mylibrarian.ipad",
   "build": { "frontendDist": "../../target/ipad-ui" },
   "app": {
     "withGlobalTauri": true,
-    "windows": [{ "title": "My Librarian" }],
+    "windows": [{ "title": "Muninn" }],
     "security": {
       "csp": "default-src 'self'; img-src 'self' data: blob: book: http://book.localhost; style-src 'self' 'unsafe-inline' blob:; font-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost book: http://book.localhost blob: data:; frame-src 'self' blob:; worker-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'"
     }

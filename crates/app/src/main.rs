@@ -2188,6 +2188,10 @@ fn webview_data_dir(home: &Path) -> Option<PathBuf> {
 
 // ------------------------------------------------------------------ tự cập nhật (GitHub Releases)
 
+/// Số phiên bản đang chạy, hiện rõ trong Cài đặt để đối chiếu khi báo lỗi.
+#[tauri::command]
+fn app_version() -> &'static str { env!("CARGO_PKG_VERSION") }
+
 #[tauri::command]
 async fn check_update() -> CmdResult<librarian_core::update::UpdateInfo> {
     tauri::async_runtime::spawn_blocking(|| librarian_core::update::check("-windows.exe"))
@@ -2322,7 +2326,7 @@ fn main() {
                 if let Some(dir) = webview_dir.clone() {
                     b = b.data_directory(dir);
                 }
-                b.title("My Librarian").build()?;
+                b.title("Muninn").build()?;
             }
             // Nhóm nghi trùng đã duyệt nhưng chưa xoá xong ở lần chạy trước: xoá tiếp.
             kick_queue(app.handle());
@@ -2433,6 +2437,7 @@ fn main() {
             ipad_rename_device,
             ipad_device_books,
             book_devices,
+            app_version,
             check_update,
             install_update
         ])

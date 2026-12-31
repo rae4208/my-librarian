@@ -2195,6 +2195,8 @@ function renderSettings() {
   const theme = h('select', { class: 'pill', onchange: (e) => { store('theme', e.target.value || undefined); applyTheme(); } },
     ...[['', 'Theo Windows'], ['light', 'Sáng'], ['dark', 'Tối']].map(([v, l]) => h('option', { value: v, selected: load('theme', '') === v }, l)));
   const evalOut = h('span', { class: 'muted small' });
+  const versionOut = h('span', { class: 'muted small' }, 'Đang dùng bản …');
+  call('app_version').then((v) => { versionOut.textContent = 'Đang dùng bản ' + v; }).catch(() => { versionOut.textContent = ''; });
   const form = h('div', { class: 'form pad' },
     field('Thư mục thư viện', h('div', {},
       h('div', { style: 'display:flex;gap:8px;align-items:center;min-width:0' }, h('span', { class: 'path', style: 'flex:1' }, c.library_root || '(chưa chọn)'), h('button', { class: 'btn', onclick: chooseLibrary }, 'Đổi…')),
@@ -2229,7 +2231,8 @@ function renderSettings() {
     field('Nghi trùng: ngưỡng tự dọn', num('suspect_auto', 40, 100), 'Nhóm nghi trùng tin cậy từ mức này trở lên (%) được tự dọn – giữ bản đề xuất, bản còn lại vào Thùng rác; dưới mức này chờ bạn duyệt. Mặc định 85, thấp nhất 40.'),
     field('Số luồng băm', num('hash_threads', 1, 16), 'SSD ngoài: 2–4.'),
     field('Giao diện', theme),
-    field('Cập nhật app', h('button', { class: 'btn', onclick: () => checkUpdate(true) }, 'Kiểm tra cập nhật'),
+    field('Cập nhật app', h('div', { style: 'display:flex;gap:10px;align-items:center' },
+      h('button', { class: 'btn', onclick: () => checkUpdate(true) }, 'Kiểm tra cập nhật'), versionOut),
       'Kiểm tra bản mới trên GitHub (rae4208/my-librarian). Có bản mới thì bấm Cập nhật ngay, app tự tải, thay file và khởi động lại.'),
     field('Độ chính xác phân loại', h('div', { style: 'display:flex;gap:10px;align-items:center' }, h('button', { class: 'btn', onclick: async () => {
       evalOut.textContent = 'Đang đo…';

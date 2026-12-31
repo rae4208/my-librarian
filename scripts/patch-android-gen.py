@@ -138,4 +138,19 @@ if 'getByName("release") {\n            signingConfig' not in s:
     )
 gradle.write_text(s)
 print("build.gradle.kts: signing debug + release")
+
+# 5. Tên hiển thị Muninn + nền adaptive icon biển đêm (productName đã là Muninn,
+#    vá thêm ở đây để project gen cũ còn strings "My Librarian" cũng đúng).
+strings = APP / "src/main/res/values/strings.xml"
+if strings.is_file():
+    t = strings.read_text()
+    t = re.sub(r'(<string name="(?:app_name|main_activity_title)">)[^<]*(</string>)', r'\1"Muninn"\2', t)
+    strings.write_text(t)
+    print("strings: app_name=Muninn")
+bg = APP / "src/main/res/drawable/ic_launcher_background.xml"
+if bg.is_file():
+    t = bg.read_text().replace("#3DDC84", "#071426")
+    bg.write_text(t)
+    print("ic_launcher_background: navy bien dem")
+
 print("patch-android-gen xong")

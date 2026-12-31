@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "My Librarian",
-  "version": "0.1.7",
+  "productName": "Muninn",
+  "version": "0.1.8",
   "identifier": "vn.hungtrieu.mylibrarian",
   "build": {
     "frontendDist": "../../ui"
@@ -12,7 +12,7 @@
       {
         "label": "main",
         "create": false,
-        "title": "My Librarian",
+        "title": "Muninn",
         "width": 1280,
         "height": 820,
         "minWidth": 760,
@@ -39,7 +39,7 @@
     "copyright": "© 2026 Hung Trieu",
     "category": "Productivity",
     "shortDescription": "Quản lý và đọc kho ebook cá nhân",
-    "longDescription": "My Librarian: quét, tìm, dọn trùng, phân loại và đọc kho ebook (EPUB, MOBI/AZW3, FB2, CBZ/CBR, PDF) trên Windows.",
+    "longDescription": "Muninn: quét, tìm, dọn trùng, phân loại và đọc kho ebook (EPUB, MOBI/AZW3, FB2, CBZ/CBR, PDF) trên Windows.",
     "fileAssociations": [
       {
         "ext": [
@@ -53,8 +53,8 @@
           "pdf",
           "djvu"
         ],
-        "name": "My Librarian ebook",
-        "description": "Ebook (My Librarian)",
+        "name": "Muninn ebook",
+        "description": "Ebook (Muninn)",
         "role": "Viewer"
       }
     ],

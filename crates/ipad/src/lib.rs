@@ -335,7 +335,7 @@ async fn sync_pair(
     device_name: Option<String>,
 ) -> CmdResult<SyncState> {
     let qr: PairQr = match payload {
-        Some(p) => serde_json::from_str(&p).map_err(|_| "Mã QR không phải của My Librarian".to_string())?,
+        Some(p) => serde_json::from_str(&p).map_err(|_| "Mã QR không phải của Muninn".to_string())?,
         None => {
             let a = addr.unwrap_or_default();
             let (host, port) = match a.rsplit_once(':') {
@@ -675,6 +675,10 @@ fn handle_book(lib: &Lib, req: &tauri::http::Request<Vec<u8>>) -> Resp {
 
 // ------------------------------------------------------------------ tự cập nhật (GitHub Releases)
 
+/// Số phiên bản đang chạy, hiện rõ ở màn Đồng bộ/Cập nhật để đối chiếu khi báo lỗi.
+#[tauri::command]
+fn app_version() -> &'static str { env!("CARGO_PKG_VERSION") }
+
 #[tauri::command]
 async fn check_update() -> CmdResult<librarian_core::update::UpdateInfo> {
     tauri::async_runtime::spawn_blocking(|| librarian_core::update::check(".apk"))
@@ -823,11 +827,12 @@ pub fn run() {
         sync_check,
         sync_run,
         sync_cancel,
+        app_version,
         check_update,
         install_update
     ])
     .run(tauri::generate_context!())
-    .expect("lỗi khi chạy My Librarian iPad");
+    .expect("lỗi khi chạy Muninn");
 }
 
 #[cfg(test)]

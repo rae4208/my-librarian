@@ -99,7 +99,7 @@ jobs:
           ls -la My-Librarian-*
           gh release create "v${{ needs.version.outputs.version }}" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "My Librarian ${{ needs.version.outputs.version }}" \
+            --title "Muninn ${{ needs.version.outputs.version }}" \
             --notes "Bản ${{ needs.version.outputs.version }}: APK Android + exe Windows portable. App bản 0.1.1 trở đi tự cập nhật trong mục Đồng bộ/Cài đặt." \
             My-Librarian-* || \
           gh release upload "v${{ needs.version.outputs.version }}" \

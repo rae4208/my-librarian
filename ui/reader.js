@@ -118,12 +118,16 @@ class Reader {
     const backBtn = btn('‹ Thư viện', 'Quay lại thư viện (Esc)', () => this.close(), { class: 'r-btn text' });
     const styleBtn = btn('Aa', 'Giao diện đọc', () => this.togglePanel('style'));
     this.ttsBtn = btn('🔊', 'Đọc thành tiếng', () => this.toggleTts());
+    // Nút Đánh dấu thường trực trên thanh công cụ: đường dự phòng chắc chắn khi sự kiện chọn chữ
+    // trong iframe (Android WebView) không tới được app — bấm là app tự đọc đoạn đang chọn.
+    this.hlBtn = this.ctx.notes && b.id >= 0
+      ? btn('🖍 Đánh dấu', 'Đánh dấu đoạn đang bôi chọn', () => this.markSelection(), { class: 'r-btn pill r-hl-btn' }) : null;
     const moreBtn = btn('⋯', 'Thêm', (e) => this.moreMenu(e));
     // Cầm máy tay trái: đánh dấu trang, mục lục, tìm, Aa ở góc trái; quay lại và "Thêm" sang phải.
-    this.leftGroup = this.ctx.leftHand ? h('div', { class: 'r-group' }, this.markBtn, this.tocBtn, this.searchBtn, styleBtn, this.ttsBtn)
+    this.leftGroup = this.ctx.leftHand ? h('div', { class: 'r-group' }, this.markBtn, this.tocBtn, this.searchBtn, styleBtn, this.hlBtn, this.ttsBtn)
       : h('div', { class: 'r-group' }, backBtn, this.tocBtn);
     this.rightGroup = this.ctx.leftHand ? h('div', { class: 'r-group' }, moreBtn, backBtn)
-      : h('div', { class: 'r-group' }, this.markBtn, this.searchBtn, this.ttsBtn, styleBtn, moreBtn);
+      : h('div', { class: 'r-group' }, this.markBtn, this.searchBtn, this.ttsBtn, styleBtn, this.hlBtn, moreBtn);
     this.markSide = this.ctx.leftHand ? 'left' : 'right';
     this.top = h('header', { class: 'r-top' + (this.ctx.leftHand ? ' left-hand' : '') }, this.leftGroup, this.titleEl, this.rightGroup);
     this.bottom = h('footer', { class: 'r-bottom' }, this.preview,
@@ -182,6 +186,7 @@ class Reader {
     if (!this.engine.hasToc?.() && !this.markBtn && !this.ctx.notes) this.tocBtn.hidden = true;
     if (!this.engine.search) this.searchBtn.hidden = true;
     this.updateNextVol();
+    this.startSelectionWatch();
     // Thống kê đọc: cứ 30 giây đang mở sách ghi một nhịp (đồng bộ theo thiết bị+ngày).
     let device = localStorage.getItem('statsDevice');
     if (!device) { device = 'dev-' + Math.random().toString(36).slice(2, 10); localStorage.setItem('statsDevice', device); }
@@ -642,9 +647,13 @@ class Reader {
     st.id = 'r-note-css';
     st.textContent = `
       .r-selbar{position:absolute;z-index:60;left:50%;bottom:calc(82px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);
-        display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;max-width:calc(100vw - 16px);box-sizing:border-box;
+        /* Điện thoại/iPad: thanh công cụ nằm ở đáy (tiến độ --rb + hàng nút --rt) nên hàng Đánh dấu
+           phải nằm TRÊN cả hai hàng đó, không chồng lên hàng nút như bản 0.1.7 (bottom:82px). */
+        bottom:calc(var(--rb, 82px) + var(--rt, 0px) + 8px + env(safe-area-inset-bottom,0px));
+        display:flex;gap:6px;align-items:center;justify-content:center;flex-wrap:nowrap;overflow-x:auto;max-width:calc(100vw - 16px);box-sizing:border-box;
         padding:9px 12px;border-radius:16px;background:rgba(9,24,43,.96);border:1px solid rgba(232,182,76,.55);box-shadow:0 10px 30px rgba(0,0,0,.45)}
       .r-selbar .cap{color:#f7ecd2;font-size:13px;font-weight:600;white-space:nowrap}
+      .r-hl-btn{white-space:nowrap;font-size:12.5px}
       .r-selbar[hidden],.r-notebox[hidden]{display:none}
       .r-selbar .dot{width:34px;height:34px;flex:none;border-radius:50%;border:2px solid rgba(255,255,255,.35);cursor:pointer;padding:0}
       .r-selbar .dot:active{transform:scale(.9)}
@@ -682,7 +691,9 @@ class Reader {
       @keyframes rSlideNext{0%{transform:translateX(46px);opacity:.4}100%{transform:none;opacity:1}}
       @keyframes rSlidePrev{0%{transform:translateX(-46px);opacity:.4}100%{transform:none;opacity:1}}
       @keyframes rShade{0%{opacity:1}100%{opacity:0}}
-      .pdf-text{position:absolute;inset:0;overflow:hidden;line-height:1;text-align:initial}
+      .pdf-text{position:absolute;inset:0;overflow:hidden;line-height:1;text-align:initial;user-select:text;-webkit-user-select:text}
+      .pdf-text span{user-select:text;-webkit-user-select:text}
+      .txt-col,.txt-col p{user-select:text;-webkit-user-select:text}
       .pdf-text span{position:absolute;color:transparent;white-space:pre;transform-origin:0 0;cursor:text}
       .pdf-text ::selection{background:rgba(232,182,76,.45)}
       .pdf-hl{position:absolute;border-radius:3px;pointer-events:auto;cursor:pointer;mix-blend-mode:multiply}
@@ -694,10 +705,12 @@ class Reader {
    *  giữ nguyên tới khi bấm chấm màu/Note/Dịch/✕ hoặc bỏ chọn hẳn. Không nổi theo đoạn chọn nữa
    *  vì trên Android nó bị thanh chọn chữ gốc che / đẩy khỏi mép màn hình. */
   showSelection({ excerpt, locator }) {
-    if (!this.ctx.notes || this.book.id < 0 || !excerpt?.trim()) return;
-    clearTimeout(this.selHideT);
+    if (!this.ctx.notes || this.book.id < 0 || !excerpt?.trim()) return false;
     const sel = { excerpt: excerpt.trim(), locator };
-    if (!this.selBar.hidden && this.pendingSel?.excerpt === sel.excerpt && this.pendingSel?.locator === sel.locator) return;
+    // Người đọc vừa đóng/lưu đúng đoạn này: vòng kiểm tra định kỳ không được bật lại thanh.
+    if (this.selDismissed === sel.excerpt + '\u0000' + (sel.locator || '')) return true;
+    clearTimeout(this.selHideT);
+    if (!this.selBar.hidden && this.pendingSel?.excerpt === sel.excerpt && this.pendingSel?.locator === sel.locator) return true;
     this.pendingSel = sel;
     const dots = Object.entries(NOTE_COLORS).map(([c, hex]) =>
       h('button', { class: 'dot', style: `background:${hex}`, title: 'Đánh dấu', 'aria-label': 'Đánh dấu màu ' + c,
@@ -714,9 +727,33 @@ class Reader {
     this.root.classList.add('sel-open');
     clearTimeout(this.hideT);
     this.setChrome(true); // thanh công cụ trên/dưới hiện lại và ở nguyên suốt lúc bôi chọn
+    return true;
+  }
+  /** Dự phòng chắc chắn (0.1.8): sự kiện selectionchange/touchend trong iframe EPUB trên
+   *  Android WebView có thể không tới được app (ảnh chụp thật 31/12: đoạn đã chọn xanh,
+   *  menu gốc Android hiện, mà hàng Đánh dấu không hiện). Nên khi trình đọc đang mở, cứ
+   *  500ms tự đọc selection của document đang hiện; có chữ chọn là hiện hàng Đánh dấu. */
+  startSelectionWatch() {
+    clearInterval(this.selWatchT);
+    this.selWatchT = setInterval(() => {
+      if (this.closed || document.visibilityState !== 'visible' || !this.noteBox?.hidden) return;
+      let found = false;
+      try { found = !!this.engine?.pollSelection?.(); } catch (e) { console.warn('pollSelection', e); }
+      if (!found) { this.selDismissed = null; this.hideSelectionSoon(); }
+    }, 500);
+  }
+  /** Nút Đánh dấu thường trực: đọc ngay đoạn đang chọn; chưa chọn thì nhắc bôi chọn trước. */
+  markSelection() {
+    this.setChrome(true); clearTimeout(this.hideT);
+    if (!this.selBar.hidden && this.pendingSel) return;
+    this.selDismissed = null; // bấm nút là muốn hiện lại kể cả đoạn vừa đóng
+    let found = false;
+    try { found = !!this.engine?.pollSelection?.(); } catch (e) { console.warn('pollSelection', e); }
+    if (!found || this.selBar.hidden) this.ctx.toast('Bôi chọn đoạn văn trước, rồi bấm Đánh dấu.');
   }
   hideSelection() {
     clearTimeout(this.selHideT);
+    if (this.pendingSel) this.selDismissed = this.pendingSel.excerpt + '\u0000' + (this.pendingSel.locator || '');
     this.selBar.hidden = true; this.pendingSel = null; this.root?.classList.remove('sel-open');
     if (this.noteBox?.hidden) this.autoHide(2500); // xong việc chọn: thanh công cụ tự ẩn lại như cũ
   }
@@ -1077,6 +1114,7 @@ class Reader {
     if (this.closed) return;
     this.closed = true;
     this.stopTts?.();
+    clearInterval(this.selWatchT);
     clearInterval(this.statTimer);
     clearTimeout(this.hideT);
     if (!deleted) await this.flush();
@@ -1164,11 +1202,11 @@ class FoliateEngine {
     doc.addEventListener('keydown', (e) => this.r.key(e));
     this.r.attachSwipe(doc, doc);
     // Bôi chọn đoạn văn → thanh Đánh dấu / Note. Chờ chuột/ngón tay thả ra mới hiện.
-    const check = () => setTimeout(() => this.checkSelection(doc, index), 30);
+    const check = () => setTimeout(() => { if (!this.checkSelection(doc, index)) this.r.hideSelectionSoon(); }, 30);
     doc.addEventListener('mouseup', check);
     doc.addEventListener('touchend', check);
     // Kéo tay nắm mở rộng/thu hẹp đoạn chọn (Android): cập nhật theo selectionchange, không chờ touchend.
-    doc.addEventListener('selectionchange', debounce(() => this.checkSelection(doc, index), 180));
+    doc.addEventListener('selectionchange', debounce(check, 180));
     doc.addEventListener('keyup', (e) => { if (e.shiftKey) check(); });
     doc.addEventListener('click', (e) => {
       if (e.defaultPrevented || e.target.closest?.('a[href]')) return;
@@ -1242,11 +1280,20 @@ class FoliateEngine {
   checkSelection(doc, index) {
     const sel = doc.getSelection?.();
     const text = sel?.toString().trim();
-    if (!text || !sel.rangeCount) { this.r.hideSelectionSoon(); return; }
+    if (!text || !sel.rangeCount) return false;
     const range = sel.getRangeAt(0);
     let cfi = null;
     try { cfi = this.view.getCFI(index, range); } catch { /* sách fixed-layout */ }
-    this.r.showSelection({ excerpt: text, locator: cfi });
+    return this.r.showSelection({ excerpt: text, locator: cfi });
+  }
+  /** Đọc selection từ mọi document foliate đang giữ (chương hiện tại + chương kề ở chế độ
+   *  cuộn liền mạch) — không phụ thuộc listener gắn ở onLoad của document nào. */
+  pollSelection() {
+    const contents = this.view?.renderer?.getContents?.() || [];
+    for (const { doc, index } of contents) {
+      if (doc && this.checkSelection(doc, index)) return true;
+    }
+    return false;
   }
 
   /** Vẽ lại toàn bộ highlight ghi chú; xoá những cái đã bị xoá/đổi màu. */
@@ -1849,7 +1896,7 @@ class PdfEngine {
     el.append(div);
     const tl = new this.lib.TextLayer({ textContentSource: page.streamTextContent(), container: div, viewport: vp });
     await tl.render();
-    const check = () => setTimeout(() => this.checkSelection(el, j), 30);
+    const check = () => setTimeout(() => { if (!this.checkSelection(el, j)) this.r.hideSelectionSoon(); }, 30);
     div.addEventListener('mouseup', check);
     div.addEventListener('touchend', check);
   }
@@ -1857,10 +1904,7 @@ class PdfEngine {
   checkSelection(el, j) {
     const sel = getSelection();
     const text = sel?.toString().trim();
-    if (!text || !sel.rangeCount || !el.contains(sel.anchorNode)) {
-      this.r.hideSelectionSoon();
-      return;
-    }
+    if (!text || !sel.rangeCount || !el.contains(sel.anchorNode)) return false;
     const rect = sel.getRangeAt(0).getBoundingClientRect();
     const box = el.getBoundingClientRect();
     const f = (v) => clamp(v, 0, 1).toFixed(4);
@@ -1869,7 +1913,14 @@ class PdfEngine {
     const fx = (px) => c ? (c.x + ((px - box.left) / box.width) * c.w) / sz.w : (px - box.left) / box.width;
     const fy = (py) => c ? (c.y + ((py - box.top) / box.height) * c.h) / sz.h : (py - box.top) / box.height;
     const locator = `pdf:${j}:${f(fx(rect.left))},${f(fy(rect.top))},${f(fx(rect.right))},${f(fy(rect.bottom))}`;
-    this.r.showSelection({ excerpt: text, locator });
+    return this.r.showSelection({ excerpt: text, locator });
+  }
+  pollSelection() {
+    const sel = getSelection();
+    const node = sel?.anchorNode;
+    const textEl = node?.nodeType === 1 ? node.closest?.('.pdf-text') : node?.parentElement?.closest?.('.pdf-text');
+    if (!textEl || !this.r.stage.contains(textEl)) return false;
+    return this.checkSelection(textEl.parentElement, +textEl.dataset.i);
   }
 
   /** Vẽ highlight ghi chú của trang j theo vùng tỉ lệ đã lưu; bấm vào mở ghi chú. */
@@ -1932,11 +1983,7 @@ class TextEngine {
     this.r.stage.addEventListener('scroll', this.onScroll, { passive: true });
     this.onClick = (e) => { if (!getSelection().toString()) this.r.toggleChrome(); };
     this.r.stage.addEventListener('click', this.onClick);
-    const check = () => setTimeout(() => {
-      const sel = getSelection(), text = sel?.toString().trim();
-      if (!text || !sel.rangeCount) { this.r.hideSelectionSoon(); return; }
-      this.r.showSelection({ excerpt: text, locator: 'scroll:' + (this.r.stage.scrollTop / this.max()).toFixed(5) });
-    }, 30);
+    const check = () => setTimeout(() => { if (!this.pollSelection()) this.r.hideSelectionSoon(); }, 30);
     this.r.stage.addEventListener('mouseup', check);
     this.r.stage.addEventListener('touchend', check);
     this.onSelChange = debounce(check, 180);
@@ -1951,6 +1998,11 @@ class TextEngine {
     Object.assign(this.col.style, { fontSize: (p.fontScale / 100) * 19 + 'px', fontFamily: font, lineHeight: p.lineHeight, textAlign: p.justify ? 'justify' : 'start', paddingInline: MARGINS[p.margin] });
   }
   paged() { return false; }
+  pollSelection() {
+    const sel = getSelection(), text = sel?.toString().trim();
+    if (!text || !sel.rangeCount) return false;
+    return this.r.showSelection({ excerpt: text, locator: 'scroll:' + (this.r.stage.scrollTop / this.max()).toFixed(5) });
+  }
   noteLocator() { return 'scroll:' + (this.r.stage.scrollTop / this.max()).toFixed(5); }
   ttsText() {
     const top = this.r.stage.scrollTop;
