@@ -103,7 +103,7 @@ const handlers = {
     b.read_status = progress >= 0.995 || b.read_status === 'read' ? 'read' : 'reading';
     return b.read_status;
   },
-  open_external: () => {},
+  open_external: () => {}, open_update_url: () => {},
   bookmark_list: ({ id }) => marks.filter((m) => m.book === id),
   bookmark_add: ({ id, locator, progress, label }) => { const m = { id: nextMark++, book: id, locator, progress, label, created_at: Math.floor(Date.now() / 1000) }; marks.push(m); return m; },
   bookmark_remove: ({ bookmark }) => { const i = marks.findIndex((m) => m.id === bookmark); if (i >= 0) marks.splice(i, 1); },

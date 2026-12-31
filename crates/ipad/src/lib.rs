@@ -708,7 +708,21 @@ async fn install_update(lib: State<'_, Lib>, url: String) -> CmdResult<String> {
     }
 }
 
-/// Gọi `MainActivity.installApk(path)` qua JNI: Kotlin lo FileProvider + intent cài đặt
+/// Mở link tải APK bằng trình duyệt hệ thống (dự phòng khi cập nhật trong app lỗi).
+/// Dùng plugin opener phía Rust — thẻ <a target="_blank"> trong WebView Android
+/// không mở được trình duyệt ngoài nên nút dự phòng cũ bấm không có tác dụng.
+#[tauri::command]
+fn open_update_url(app: AppHandle, url: String) -> CmdResult<()> {
+    if !url.starts_with("https://github.com/") {
+        return Err(format!("Link tải không phải của GitHub: {url}"));
+    }
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_url(url.clone(), None::<&str>)
+        .map_err(|e| format!("Không mở được trình duyệt cho link {url} — lỗi nguyên văn: {e}"))
+}
+
+/// Gọi `MainActivity.installApk(context, path)` qua JNI: Kotlin lo FileProvider + intent cài đặt
 /// + xin quyền cài app (REQUEST_INSTALL_PACKAGES).
 #[cfg(target_os = "android")]
 fn android_install_apk(path: &Path) -> CmdResult<String> {
@@ -726,60 +740,131 @@ fn android_install_apk(path: &Path) -> CmdResult<String> {
 #[cfg(target_os = "android")]
 fn android_install_apk_inner(path: &Path) -> CmdResult<String> {
     let ctx = ndk_context::android_context();
-    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(err)?;
-    let mut env = vm.attach_current_thread().map_err(err)?;
-    // Xoá exception Java còn pending (nếu có) và biến thành lỗi đọc được.
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }
+        .map_err(|e| format!("Lỗi cập nhật ở bước lấy JavaVM — nguyên văn: {e}"))?;
+    let mut env = vm
+        .attach_current_thread()
+        .map_err(|e| format!("Lỗi cập nhật ở bước gắn thread JNI — nguyên văn: {e}"))?;
+    // Mọi lỗi JNI/Java: ghi rõ bước + nguyên văn exception (class + message),
+    // xoá exception pending rồi trả về UI — tuyệt đối không crash, không nuốt lỗi.
     macro_rules! jni_try {
-        ($e:expr) => {
+        ($step:expr, $e:expr) => {
             match $e {
                 Ok(v) => v,
                 Err(e) => {
-                    let _ = env.exception_clear();
+                    let detail = describe_java_exception(&mut env);
                     return Err(format!(
-                        "Không mở được trình cài đặt ({e}). Hãy dùng nút mở link tải APK bên dưới để cài đè thủ công một lần."
+                        "Lỗi cập nhật ở bước {} — {e}{detail}. Bấm Cập nhật để thử lại, hoặc nút mở link tải APK bên dưới.",
+                        $step
                     ));
                 }
             }
         };
     }
-    // Class của app không nằm trong system classloader: lấy classloader của Activity.
-    let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
-    let activity_class = jni_try!(env.get_object_class(&activity));
-    let loader = jni_try!(env
-        .call_method(&activity_class, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
-        .and_then(|v| v.l()));
-    let class_name = jni_try!(env.new_string("vn.hungtrieu.mylibrarian.android.MainActivity"));
-    let main_class = jni_try!(env
-        .call_method(
-            &loader,
-            "loadClass",
-            "(Ljava/lang/String;)Ljava/lang/Class;",
-            &[jni::objects::JValue::Object(&class_name)],
+    // Context trực tiếp từ ndk_context truyền sang Kotlin: không phụ thuộc
+    // WeakReference Activity (có thể null khi gọi từ thread nền).
+    let context = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
+    let context_class = jni_try!("lấy class của Context", env.get_object_class(&context));
+    let loader = jni_try!(
+        "lấy classloader của app",
+        env.call_method(&context_class, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+            .and_then(|v| v.l())
+    );
+    // Class.forName(name, true, loader) là public; ClassLoader.loadClass là protected.
+    let class_class = jni_try!("tìm java.lang.Class", env.find_class("java/lang/Class"));
+    let class_name = jni_try!(
+        "tạo chuỗi tên MainActivity",
+        env.new_string("vn.hungtrieu.mylibrarian.android.MainActivity")
+    );
+    let main_class = jni_try!(
+        "nạp class MainActivity",
+        env.call_static_method(
+            &class_class,
+            "forName",
+            "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;",
+            &[
+                jni::objects::JValue::Object(&class_name),
+                jni::objects::JValue::Bool(1),
+                jni::objects::JValue::Object(&loader),
+            ],
         )
-        .and_then(|v| v.l()));
-    let jpath = jni_try!(env.new_string(path.to_string_lossy().as_ref()));
-    let out = jni_try!(env
-        .call_static_method(
+        .and_then(|v| v.l())
+    );
+    let jpath = jni_try!(
+        "tạo chuỗi đường dẫn APK",
+        env.new_string(path.to_string_lossy().as_ref())
+    );
+    let out = jni_try!(
+        "gọi MainActivity.installApk",
+        env.call_static_method(
             jni::objects::JClass::from(main_class),
             "installApk",
-            "(Ljava/lang/String;)Ljava/lang/String;",
-            &[jni::objects::JValue::Object(&jpath)],
+            "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
+            &[
+                jni::objects::JValue::Object(&context),
+                jni::objects::JValue::Object(&jpath),
+            ],
         )
-        .and_then(|v| v.l()));
+        .and_then(|v| v.l())
+    );
     if env.exception_check().unwrap_or(false) {
-        let _ = env.exception_clear();
-        return Err("Không mở được trình cài đặt. Hãy dùng nút mở link tải APK bên dưới để cài đè thủ công một lần.".into());
+        let detail = describe_java_exception(&mut env);
+        return Err(format!(
+            "Lỗi cập nhật ở bước gọi MainActivity.installApk — exception Java còn pending{detail}. Bấm Cập nhật để thử lại, hoặc nút mở link tải APK bên dưới."
+        ));
     }
     if out.is_null() {
-        return Err("Không mở được trình cài đặt. Hãy dùng nút mở link tải APK bên dưới để cài đè thủ công một lần.".into());
+        return Err("Lỗi cập nhật ở bước gọi MainActivity.installApk — hàm trả về null. Bấm Cập nhật để thử lại, hoặc nút mở link tải APK bên dưới.".into());
     }
-    let text: String = jni_try!(env.get_string(&jni::objects::JString::from(out))).into();
+    let text: String = jni_try!(
+        "đọc kết quả installApk",
+        env.get_string(&jni::objects::JString::from(out))
+    )
+    .into();
+    // Kotlin trả "error|<bước>|<ClassName>: <message>" — hiện nguyên văn cho Rae chụp.
+    if let Some(rest) = text.strip_prefix("error|") {
+        let mut parts = rest.splitn(2, '|');
+        let step = parts.next().unwrap_or("không rõ");
+        let detail = parts.next().unwrap_or(rest);
+        return Err(format!(
+            "Lỗi cập nhật ở bước {step} — nguyên văn: {detail}. Bấm Cập nhật để thử lại, hoặc nút mở link tải APK bên dưới."
+        ));
+    }
     Ok(text)
+}
+
+/// Lấy nguyên văn exception Java đang pending (toString gồm class + message),
+/// xoá pending trước khi gọi tiếp JNI. Trả chuỗi rỗng nếu không có exception.
+#[cfg(target_os = "android")]
+fn describe_java_exception(env: &mut jni::JNIEnv) -> String {
+    let Ok(exc) = env.exception_occurred() else {
+        return String::new();
+    };
+    if exc.is_null() {
+        return String::new();
+    }
+    let _ = env.exception_clear();
+    match env
+        .call_method(&exc, "toString", "()Ljava/lang/String;", &[])
+        .and_then(|v| v.l())
+    {
+        Ok(text) if !text.is_null() => match env.get_string(&jni::objects::JString::from(text)) {
+            Ok(s) => format!(" — exception nguyên văn: {}", String::from(s)),
+            Err(_) => {
+                let _ = env.exception_clear();
+                String::new()
+            }
+        },
+        _ => {
+            let _ = env.exception_clear();
+            String::new()
+        }
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let b = tauri::Builder::default();
+    let b = tauri::Builder::default().plugin(tauri_plugin_opener::init());
     #[cfg(mobile)]
     let b = b.plugin(tauri_plugin_barcode_scanner::init());
     b.register_asynchronous_uri_scheme_protocol("book", |ctx, request, responder| {
@@ -857,7 +942,8 @@ pub fn run() {
         sync_cancel,
         app_version,
         check_update,
-        install_update
+        install_update,
+        open_update_url
     ])
     .run(tauri::generate_context!())
     .expect("lỗi khi chạy Muninn");

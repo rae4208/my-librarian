@@ -45,6 +45,8 @@ main = next(APP.glob("src/main/java/**/MainActivity.kt"))
 main.write_text(
     """package vn.hungtrieu.mylibrarian.android
 
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -53,56 +55,88 @@ import androidx.activity.enableEdgeToEdge
 import androidx.annotation.Keep
 import androidx.core.content.FileProvider
 import java.io.File
-import java.lang.ref.WeakReference
+import java.io.FileInputStream
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
-    instance = WeakReference(this)
   }
 
   companion object {
-    private var instance: WeakReference<MainActivity>? = null
-
     /**
      * Mở trình cài đặt hệ thống cho file APK đã tải (tự cập nhật).
-     * Trả "ok" khi đã mở trình cài, "permission" khi cần cấp quyền cài app trước
-     * (đã mở màn hình cấp quyền — cấp xong bấm Cập nhật lại), hoặc thông báo lỗi.
+     * Nhận Context trực tiếp từ Rust (ndk_context) — không phụ thuộc WeakReference
+     * của Activity (bản cũ có thể null/khác vòng đời khi gọi từ thread nền).
+     * Trả "ok" khi đã mở trình cài, "permission" khi cần cấp quyền cài app trước,
+     * hoặc "error|<bước>|<ClassName>: <message>" nguyên văn để hiện trong app.
      */
     // R8 từng đổi tên/xoá hàm này trong bản release (chỉ gọi qua JNI reflection)
     // khiến app crash khi bấm Cập nhật — @Keep + rule ProGuard ở dưới giữ nguyên tên.
     @Keep
     @JvmStatic
-    fun installApk(path: String): String {
-      val activity = instance?.get() ?: return "App chưa sẵn sàng, thử lại sau"
+    fun installApk(context: Context, path: String): String {
+      var step = "kiểm tra quyền cài app"
       return try {
-        if (!activity.packageManager.canRequestPackageInstalls()) {
-          val intent = Intent(
-            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-            Uri.parse("package:" + activity.packageName)
-          )
-          intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-          activity.startActivity(intent)
+        if (!context.packageManager.canRequestPackageInstalls()) {
+          step = "mở màn hình cấp quyền cài app"
+          try {
+            val intent = Intent(
+              Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+              Uri.parse("package:" + context.packageName)
+            )
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+          } catch (e: Throwable) {
+            // Một số ROM (HyperOS/MIUI) không có màn hình trên: mở trang thông tin app.
+            step = "mở trang thông tin app để cấp quyền cài"
+            val intent = Intent(
+              Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+              Uri.parse("package:" + context.packageName)
+            )
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+          }
           return "permission"
         }
+        step = "kiểm tra file APK đã tải"
         val src = File(path)
-        if (!src.exists()) return "Không thấy file cập nhật đã tải"
+        if (!src.exists()) return "error|$step|FileNotFound: $path"
+        if (src.length() < 1024 * 1024) return "error|$step|FileTooSmall: ${src.length()} byte"
+        FileInputStream(src).use { input ->
+          val magic = ByteArray(2)
+          if (input.read(magic) != 2 || magic[0] != 0x50.toByte() || magic[1] != 0x4B.toByte()) {
+            return "error|$step|NotApk: file tải về không phải APK (thiếu chữ ký ZIP)"
+          }
+        }
         // FileProvider chỉ chia sẻ được files/ (files-path); APK tải về nằm ở
         // app_data_dir (ngoài files/) nên chép vào filesDir trước khi lấy URI.
-        val file = File(activity.filesDir, "muninn-update.apk")
+        step = "chép APK vào filesDir"
+        val file = File(context.filesDir, "muninn-update.apk")
         if (src.canonicalPath != file.canonicalPath) src.copyTo(file, overwrite = true)
+        step = "lấy URI FileProvider"
         val uri = FileProvider.getUriForFile(
-          activity, activity.packageName + ".fileprovider", file
+          context, context.packageName + ".fileprovider", file
         )
+        step = "mở trình cài đặt"
         val intent = Intent(Intent.ACTION_VIEW)
         intent.setDataAndType(uri, "application/vnd.android.package-archive")
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        activity.startActivity(intent)
+        try {
+          context.startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+          step = "mở trình cài đặt (ACTION_INSTALL_PACKAGE)"
+          @Suppress("DEPRECATION")
+          val fallback = Intent(Intent.ACTION_INSTALL_PACKAGE)
+          fallback.setDataAndType(uri, "application/vnd.android.package-archive")
+          fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          context.startActivity(fallback)
+        }
         "ok"
       } catch (e: Throwable) {
-        e.message ?: "Không mở được trình cài đặt"
+        "error|$step|${e.javaClass.name}: ${e.message ?: "(không có message)"}"
       }
     }
   }
@@ -236,9 +270,10 @@ print("icon: Muninn cho moi density + adaptive icon")
 pg = APP / "proguard-rules.pro"
 if pg.is_file():
     t = pg.read_text()
-    keep = "-keep class vn.hungtrieu.mylibrarian.android.MainActivity { public static java.lang.String installApk(java.lang.String); }"
-    if "installApk" not in t:
-        pg.write_text(t + "\n" + keep + "\n")
-        print("proguard: keep installApk")
+    keep = "-keep class vn.hungtrieu.mylibrarian.android.MainActivity { public static java.lang.String installApk(android.content.Context, java.lang.String); }"
+    # Xoá rule cũ (chữ ký 1 tham số) nếu project gen còn sót, rồi ghi rule mới.
+    t = "\n".join(line for line in t.splitlines() if "installApk" not in line)
+    pg.write_text(t + "\n" + keep + "\n")
+    print("proguard: keep installApk(Context, String)")
 
 print("patch-android-gen xong")

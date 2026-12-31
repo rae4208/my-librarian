@@ -2275,7 +2275,7 @@ dependencies = [
 
 [[package]]
 name = "librarian-app"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "if-addrs",
  "librarian-core",
@@ -2293,7 +2293,7 @@ dependencies = [
 
 [[package]]
 name = "librarian-cli"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "clap",
  "librarian-core",
@@ -2304,7 +2304,7 @@ dependencies = [
 
 [[package]]
 name = "librarian-core"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "dirs 5.0.1",
  "fs4",
@@ -2334,7 +2334,7 @@ dependencies = [
 
 [[package]]
 name = "librarian-ipad"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "jni",
  "libc",
@@ -2345,6 +2345,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-barcode-scanner",
+ "tauri-plugin-opener",
 ]
 
 [[package]]
