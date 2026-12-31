@@ -121,7 +121,8 @@ class Reader {
     // Nút Đánh dấu thường trực trên thanh công cụ: đường dự phòng chắc chắn khi sự kiện chọn chữ
     // trong iframe (Android WebView) không tới được app — bấm là app tự đọc đoạn đang chọn.
     this.hlBtn = this.ctx.notes && b.id >= 0
-      ? btn('🖍 Đánh dấu', 'Đánh dấu đoạn đang bôi chọn', () => this.markSelection(), { class: 'r-btn pill r-hl-btn' }) : null;
+      ? btn(h('span', { class: 'r-hl-label' }, h('span', { 'aria-hidden': 'true' }, '🖍'), h('span', { class: 'r-hl-text' }, 'Đánh dấu')),
+        'Đánh dấu đoạn đang bôi chọn', () => this.markSelection(), { class: 'r-btn pill r-hl-btn' }) : null;
     const moreBtn = btn('⋯', 'Thêm', (e) => this.moreMenu(e));
     // Cầm máy tay trái: đánh dấu trang, mục lục, tìm, Aa ở góc trái; quay lại và "Thêm" sang phải.
     this.leftGroup = this.ctx.leftHand ? h('div', { class: 'r-group' }, this.markBtn, this.tocBtn, this.searchBtn, styleBtn, this.hlBtn, this.ttsBtn)
@@ -646,19 +647,29 @@ class Reader {
     const st = document.createElement('style');
     st.id = 'r-note-css';
     st.textContent = `
-      .r-selbar{position:absolute;z-index:60;left:50%;bottom:calc(82px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);
+      .r-selbar{position:absolute;z-index:60;left:50%;transform:translateX(-50%);
         /* Điện thoại/iPad: thanh công cụ nằm ở đáy (tiến độ --rb + hàng nút --rt) nên hàng Đánh dấu
-           phải nằm TRÊN cả hai hàng đó, không chồng lên hàng nút như bản 0.1.7 (bottom:82px). */
+           phải nằm TRÊN cả hai hàng đó, không chồng lên hàng nút như bản 0.1.7 (bottom:82px).
+           Nền đặc tuyệt đối: bản 0.1.9 chữ sách xuyên qua hàng này trên POCO. */
         bottom:calc(var(--rb, 82px) + var(--rt, 0px) + 8px + env(safe-area-inset-bottom,0px));
-        display:flex;gap:6px;align-items:center;justify-content:center;flex-wrap:nowrap;overflow-x:auto;max-width:calc(100vw - 16px);box-sizing:border-box;
-        padding:9px 12px;border-radius:16px;background:rgba(9,24,43,.96);border:1px solid rgba(232,182,76,.55);box-shadow:0 10px 30px rgba(0,0,0,.45)}
-      .r-selbar .cap{color:#f7ecd2;font-size:13px;font-weight:600;white-space:nowrap}
+        display:flex;gap:5px;align-items:center;justify-content:center;flex-wrap:nowrap;overflow:hidden;
+        width:max-content;max-width:calc(100vw - 16px);box-sizing:border-box;
+        padding:8px 10px;border-radius:16px;background:#071426;border:1px solid rgba(232,182,76,.65);box-shadow:0 10px 30px rgba(0,0,0,.55)}
+      .r-selbar .cap{flex:none;color:#f7ecd2;font-size:13px;font-weight:600;white-space:nowrap}
       .r-hl-btn{white-space:nowrap;font-size:12.5px}
+      .r-hl-label{display:inline-flex;align-items:center;gap:4px}
       .r-selbar[hidden],.r-notebox[hidden]{display:none}
-      .r-selbar .dot{width:34px;height:34px;flex:none;border-radius:50%;border:2px solid rgba(255,255,255,.35);cursor:pointer;padding:0}
+      .r-selbar .dot{width:30px;height:30px;flex:none;border-radius:50%;border:2px solid rgba(255,255,255,.35);cursor:pointer;padding:0}
       .r-selbar .dot:active{transform:scale(.9)}
-      .r-selbar button.lbl{background:rgba(247,236,210,.10);border:1px solid rgba(247,236,210,.25);border-radius:10px;color:#f7ecd2;font:inherit;font-size:14px;cursor:pointer;padding:8px 10px;min-height:40px;white-space:nowrap}
-      .r-selbar button.x{width:40px;padding:8px 0;font-size:16px}
+      .r-selbar button.lbl{flex:none;background:#10283f;border:1px solid rgba(247,236,210,.35);border-radius:10px;color:#f7ecd2;font:inherit;font-size:13px;cursor:pointer;padding:7px 8px;min-height:38px;white-space:nowrap}
+      .r-selbar button.x{width:36px;padding:7px 0;font-size:15px}
+      @media (max-width:640px){
+        .r-selbar{left:8px;right:8px;width:auto;max-width:none;transform:none;justify-content:space-between;gap:3px;padding:7px 8px}
+        .r-selbar .cap{font-size:12.5px}
+        .r-selbar .dot{width:28px;height:28px}
+        .r-selbar button.lbl{font-size:12.5px;padding:6px;min-height:36px}
+        .r-selbar button.x{width:32px;padding:6px 0}
+      }
       .r-notebox{position:absolute;z-index:61;left:50%;top:50%;transform:translate(-50%,-50%);width:min(440px,92vw);
         background:#0b2138;color:#f7ecd2;border:1px solid rgba(232,182,76,.5);border-radius:18px;padding:16px;
         box-shadow:0 24px 60px rgba(0,0,0,.55);display:flex;flex-direction:column;gap:10px}
@@ -878,40 +889,108 @@ class Reader {
 
 
   // ---------------------------------------------------------------- đọc thành tiếng + dịch
-  /** Dịch đoạn bôi chọn Anh↔Việt (MyMemory miễn phí, chỉ gửi đoạn đã chọn), tra từ điển nếu là 1 từ tiếng Anh. */
+  /** Dịch đoạn bôi chọn Anh↔Việt. Nguồn chính Google Translate (endpoint gtx, CORS mở);
+   *  dự phòng MyMemory. Bản cũ chỉ dùng MyMemory và không kiểm tra responseStatus:
+   *  hết quota ngày (429) hoặc đoạn >500 byte thì translatedText chứa câu báo lỗi
+   *  tiếng Anh, người dùng thấy "không dịch được" mà không rõ vì sao. */
   async translateSel(text) {
-    const isVi = /[àáâãèéêìíòóôõùúýăđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/i.test(text);
-    const pair = isVi ? 'vi|en' : 'en|vi';
-    const box = (body) => {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    const isVi = /[àáâãèéêìíòóôõùúýăđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/i.test(clean);
+    const from = isVi ? 'vi' : 'en', to = isVi ? 'en' : 'vi';
+    const box = (body, retry = false) => {
       this.noteBox.replaceChildren(
         h('b', {}, isVi ? 'Dịch Việt → Anh' : 'Dịch Anh → Việt'),
-        h('div', { class: 'ex' }, text.length > 400 ? text.slice(0, 400) + '…' : text),
+        h('div', { class: 'ex' }, clean.length > 400 ? clean.slice(0, 400) + '…' : clean),
         body,
-        h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => { this.noteBox.hidden = true; this.autoHide(2500); } }, 'Đóng')));
+        h('div', { class: 'row' },
+          retry ? h('button', { class: 'btn', onclick: () => this.translateSel(clean) }, 'Thử lại') : null,
+          h('button', { class: 'btn primary', onclick: () => { this.noteBox.hidden = true; this.autoHide(2500); } }, 'Đóng')));
       this.noteBox.hidden = false;
     };
     box(h('p', {}, 'Đang dịch…'));
+    const fetchJson = async (url) => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 15000);
+      try {
+        const r = await fetch(url, { signal: ctrl.signal });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return await r.json();
+      } finally { clearTimeout(timer); }
+    };
+    // Chia đoạn dài theo câu để không vượt giới hạn từng nguồn.
+    const chunks = (maxBytes) => {
+      const enc = new TextEncoder(), out = [];
+      let cur = '';
+      for (const part of clean.split(/(?<=[.!?…])\s+/)) {
+        let rest = part;
+        while (enc.encode(rest).length > maxBytes) {
+          let cut = rest.length;
+          while (cut > 1 && enc.encode(rest.slice(0, cut)).length > maxBytes) cut = Math.floor(cut * 0.9);
+          const space = rest.lastIndexOf(' ', cut);
+          if (space > cut * 0.5) cut = space;
+          if (cur) { out.push(cur); cur = ''; }
+          out.push(rest.slice(0, cut).trim());
+          rest = rest.slice(cut).trim();
+        }
+        if (cur && enc.encode(cur + ' ' + rest).length > maxBytes) { out.push(cur); cur = rest; }
+        else cur = cur ? cur + ' ' + rest : rest;
+      }
+      if (cur) out.push(cur);
+      return out.filter(Boolean);
+    };
+    const viaGoogle = async () => {
+      const parts = [];
+      for (const chunk of chunks(1200)) {
+        const url = 'https://translate.googleapis.com/translate_a/single?client=gtx'
+          + `&sl=${from}&tl=${to}&dt=t&q=${encodeURIComponent(chunk)}`;
+        const j = await fetchJson(url);
+        const translated = Array.isArray(j?.[0]) ? j[0].map((seg) => seg?.[0] || '').join('') : '';
+        if (!translated.trim()) throw new Error('Google không trả bản dịch');
+        parts.push(translated.trim());
+      }
+      return parts.join(' ');
+    };
+    const viaMyMemory = async () => {
+      const parts = [];
+      for (const chunk of chunks(450)) {
+        const url = 'https://api.mymemory.translated.net/get'
+          + `?q=${encodeURIComponent(chunk)}&langpair=${from}%7C${to}`;
+        const j = await fetchJson(url);
+        const status = Number(j?.responseStatus);
+        const translated = j?.responseData?.translatedText || '';
+        if (status !== 200 || !translated.trim() || /MYMEMORY WARNING/i.test(translated)) {
+          throw new Error(status === 429 ? 'MyMemory hết lượt dịch miễn phí hôm nay' : 'MyMemory trả mã ' + (status || '?'));
+        }
+        parts.push(translated.trim());
+      }
+      return parts.join(' ');
+    };
     try {
-      const cacheKey = 'tr:' + pair + ':' + text.slice(0, 200);
-      let out = localStorage.getItem(cacheKey);
+      const cacheKey = 'tr2:' + from + '|' + to + ':' + clean.slice(0, 300);
+      let out = localStorage.getItem(cacheKey), source = 'bộ nhớ đệm';
       if (!out) {
-        const r = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 480))}&langpair=${pair}`);
-        if (!r.ok) throw new Error('mạng');
-        const j = await r.json();
-        out = j.responseData?.translatedText || '';
+        try { out = await viaGoogle(); source = 'Google Translate'; }
+        catch { out = await viaMyMemory(); source = 'MyMemory'; }
         if (out) try { localStorage.setItem(cacheKey, out); } catch { /* đầy bộ nhớ đệm */ }
       }
       let dict = null;
-      if (!isVi && /^[A-Za-z][A-Za-z'-]{1,30}$/.test(text.trim())) {
+      if (!isVi && /^[A-Za-z][A-Za-z'-]{1,30}$/.test(clean)) {
         try {
-          const d = await (await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(text.trim().toLowerCase()))).json();
+          const d = await fetchJson('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(clean.toLowerCase()));
           const m = d?.[0]?.meanings?.[0];
           if (m) dict = h('p', {}, h('i', {}, m.partOfSpeech + ': '), m.definitions?.[0]?.definition || '');
         } catch { /* không có mục từ */ }
       }
-      box(h('div', {}, h('p', { style: 'font-size:1.08em' }, out || 'Không dịch được đoạn này.'), dict));
-    } catch {
-      box(h('p', {}, 'Không có mạng nên chưa dịch được. Kết nối mạng rồi bôi chọn lại nhé.'));
+      box(h('div', {},
+        h('p', { style: 'font-size:1.08em' }, out),
+        dict,
+        h('p', { style: 'opacity:.65;font-size:.85em' }, 'Nguồn: ' + source)));
+    } catch (e) {
+      const offline = !navigator.onLine;
+      box(h('p', {}, offline
+        ? 'Máy đang mất mạng nên chưa dịch được. Kết nối mạng rồi bấm Thử lại nhé.'
+        : 'Chưa dịch được lúc này (cả Google Translate và MyMemory đều không trả kết quả). Bấm Thử lại sau ít phút nhé.'), true);
     }
   }
 

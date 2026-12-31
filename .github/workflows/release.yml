@@ -54,6 +54,7 @@ jobs:
         working-directory: crates/ipad
         run: |
           npm install -g @tauri-apps/cli@^2
+          python3 -m pip install --quiet Pillow
           tauri android init
           python3 ../../scripts/patch-android-gen.py
       - name: Build APK (arm64, release, ký cùng key với bản trước)

@@ -6,6 +6,8 @@
   chưa có quyền cài app thì mở màn hình cấp quyền và trả "permission".
 - build.gradle.kts: ký debug + release bằng keystore chung crates/ipad/android/debug.keystore
   (đường dẫn tương đối, CI giải mã keystore từ secret vào đúng chỗ đó).
+- Icon Muninn: `tauri android init` sinh mipmap logo Tauri mặc định và KHÔNG tự lấy
+  crates/ipad/icons/icon.png, nên phải thay mọi ic_launcher/foreground/background ở đây.
 
 Chạy sau `cargo tauri android init`, trước khi build. Chạy lại nhiều lần không sao.
 """
@@ -157,9 +159,77 @@ if strings.is_file():
     print("strings: app_name=Muninn")
 bg = APP / "src/main/res/drawable/ic_launcher_background.xml"
 if bg.is_file():
-    t = bg.read_text().replace("#3DDC84", "#071426")
-    bg.write_text(t)
+    bg.write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:width="108dp" android:height="108dp"\n'
+        '    android:viewportWidth="108" android:viewportHeight="108">\n'
+        '    <path android:fillColor="#071426" android:pathData="M0,0h108v108h-108z" />\n'
+        '</vector>\n'
+    )
     print("ic_launcher_background: navy bien dem")
+
+# 5b. Icon Muninn cho mọi density. Legacy launcher 48dp; adaptive foreground/background
+#     108dp. Foreground thu icon còn 72% và đặt giữa nền trong suốt để mask tròn/squircle
+#     của Android không cắt mất quạ/sách; background là navy biển đêm đặc.
+try:
+    from PIL import Image
+except ImportError:
+    sys.exit("Thiếu Pillow để resize icon Muninn — chạy: python3 -m pip install Pillow")
+icon_src = ROOT / "crates/ipad/icons/icon.png"
+if not icon_src.is_file():
+    sys.exit(f"Không thấy icon nguồn {icon_src}")
+icon = Image.open(icon_src).convert("RGBA")
+res = APP / "src/main/res"
+densities = {
+    "mdpi": (48, 108),
+    "hdpi": (72, 162),
+    "xhdpi": (96, 216),
+    "xxhdpi": (144, 324),
+    "xxxhdpi": (192, 432),
+}
+for density, (legacy_size, adaptive_size) in densities.items():
+    folder = res / f"mipmap-{density}"
+    folder.mkdir(parents=True, exist_ok=True)
+    legacy = icon.resize((legacy_size, legacy_size), Image.LANCZOS)
+    legacy.save(folder / "ic_launcher.png")
+    legacy.save(folder / "ic_launcher_round.png")
+
+    foreground = Image.new("RGBA", (adaptive_size, adaptive_size), (0, 0, 0, 0))
+    inner_size = round(adaptive_size * 0.72)
+    inner = icon.resize((inner_size, inner_size), Image.LANCZOS)
+    offset = (adaptive_size - inner_size) // 2
+    foreground.alpha_composite(inner, (offset, offset))
+    foreground.save(folder / "ic_launcher_foreground.png")
+
+    background = Image.new("RGBA", (adaptive_size, adaptive_size), (7, 20, 38, 255))
+    background.save(folder / "ic_launcher_background.png")
+
+anydpi = res / "mipmap-anydpi-v26"
+anydpi.mkdir(parents=True, exist_ok=True)
+adaptive_xml = (
+    '<?xml version="1.0" encoding="utf-8"?>\n'
+    '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+    '    <background android:drawable="@mipmap/ic_launcher_background" />\n'
+    '    <foreground android:drawable="@mipmap/ic_launcher_foreground" />\n'
+    '</adaptive-icon>\n'
+)
+(anydpi / "ic_launcher.xml").write_text(adaptive_xml)
+(anydpi / "ic_launcher_round.xml").write_text(adaptive_xml)
+# Vector foreground mặc định của Tauri không còn được tham chiếu; xoá để không lẫn logo cũ.
+stale_foreground = res / "drawable-v24/ic_launcher_foreground.xml"
+if stale_foreground.is_file():
+    stale_foreground.unlink()
+# Manifest phải khai roundIcon, nếu không launcher tròn vẫn có thể lấy icon mặc định.
+manifest_text = mf.read_text()
+if "android:roundIcon" not in manifest_text:
+    manifest_text = manifest_text.replace(
+        'android:icon="@mipmap/ic_launcher"',
+        'android:icon="@mipmap/ic_launcher"\n        android:roundIcon="@mipmap/ic_launcher_round"',
+        1,
+    )
+    mf.write_text(manifest_text)
+print("icon: Muninn cho moi density + adaptive icon")
 
 # 6. ProGuard/R8: giữ installApk (gọi qua JNI reflection, R8 không thấy tham chiếu
 #    nên từng đổi tên/xoá → NoSuchMethodError → crash khi bấm Cập nhật).

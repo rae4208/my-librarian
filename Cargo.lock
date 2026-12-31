@@ -2275,7 +2275,7 @@ dependencies = [
 
 [[package]]
 name = "librarian-app"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "if-addrs",
  "librarian-core",
@@ -2293,7 +2293,7 @@ dependencies = [
 
 [[package]]
 name = "librarian-cli"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "clap",
  "librarian-core",
@@ -2304,7 +2304,7 @@ dependencies = [
 
 [[package]]
 name = "librarian-core"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "dirs 5.0.1",
  "fs4",
@@ -2334,7 +2334,7 @@ dependencies = [
 
 [[package]]
 name = "librarian-ipad"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "jni",
  "libc",
